@@ -32,6 +32,9 @@ exports.handler = async (event) => {
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
       mode: 'payment',
+      adaptive_pricing: {
+        enabled: false,
+      },
       customer_email: investorEmail || undefined,
       line_items: [{
         price_data: {

@@ -425,6 +425,10 @@
     transform:translateY(-1px);
     box-shadow:0 22px 42px rgba(16,25,34,.20);
   }
+  .cta.is-loading{
+    pointer-events:none;
+    opacity:.82;
+  }
   .cta.is-disabled{
     pointer-events:none;
     background:#d8d0c5;
@@ -763,6 +767,7 @@
     signature: 'https://res.cloudinary.com/dlgysdnvr/image/upload/v1775641759/rendering-4k_8_wm9nld.jpg',
     signatureSea: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1775642054/rendering-4k_9_wfb2bi.jpg'
   };
+  const DEFAULT_PAY_BUTTON_LABEL = 'Continuer vers le paiement securise';
 
   function decodeBase64Url(value) {
     const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -800,7 +805,11 @@
       });
       const result = await response.json();
       if (!response.ok) return null;
-      return result.payload || null;
+      if (!result.payload) return null;
+      return {
+        ...result.payload,
+        paymentLinkId: result.id || reference,
+      };
     } catch (error) {
       return null;
     }
@@ -934,18 +943,50 @@
     return `Repere indicatif : ${raw}`;
   }
 
+  function setPayButtonState(button, label, isLoading) {
+    if (!button) return;
+    button.textContent = label || DEFAULT_PAY_BUTTON_LABEL;
+    button.classList.toggle('is-loading', !!isLoading);
+  }
+
+  async function startStripeCheckout(reference, payLink) {
+    if (!reference) {
+      showState("Impossible d'ouvrir Stripe pour ce lien. Merci de demander un nouveau lien a DUNE Signature.", true);
+      return;
+    }
+
+    setPayButtonState(payLink, 'Redirection securisee...', true);
+    showState('', false);
+
+    try {
+      const response = await fetch('/.netlify/functions/create-payment-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ id: reference }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Impossible de creer la session de paiement Stripe.');
+      if (!isTrustedStripeUrl(result.url)) throw new Error('URL Stripe inattendue.');
+      window.location.href = result.url;
+    } catch (error) {
+      setPayButtonState(payLink, DEFAULT_PAY_BUTTON_LABEL, false);
+      showState(error.message || 'Erreur lors de la redirection vers Stripe.', true);
+    }
+  }
+
   (async function init() {
     const params = new URLSearchParams(window.location.search);
     const payLink = document.getElementById('pay-link');
+    const initialReference = getPaymentReference();
     let payload = decodePayload();
+    let activeReference = initialReference;
 
     if (params.get('status') === 'success') {
       showState("Votre paiement a ete finalise ou est en cours de confirmation. Notre equipe reviendra vers vous rapidement avec votre recu.", false);
     }
 
     if (!payload) {
-      const reference = getPaymentReference();
-      if (reference) payload = await fetchHostedPayload(reference);
+      if (activeReference) payload = await fetchHostedPayload(activeReference);
     }
 
     if (!payload) {
@@ -971,6 +1012,7 @@
     const greetingName = getGreetingName(payload.buyerFirstName || payload.buyerName);
     const secondaryAmountNote = buildSecondaryAmountNote(payload.amountSecondaryLabel);
     const lotLabel = normalizeLotKey(payload.lot) ? `Lot ${normalizeLotKey(payload.lot)}` : (payload.lot || 'Lot Atlantis');
+    activeReference = activeReference || String(payload.paymentLinkId || '').trim();
 
     fillText('buyer-greeting', greetingName, 'client');
     fillText('property-title', propertyTitle, 'Pre-reservation Atlantis');
@@ -987,11 +1029,15 @@
     fillOptionalText('amount-secondary-label', secondaryAmountNote);
     applyPropertyImage(payload);
 
-    if (isTrustedStripeUrl(payload.stripeUrl)) {
-      payLink.href = payload.stripeUrl;
+    if (activeReference) {
+      payLink.href = '#';
       payLink.classList.remove('is-disabled');
+      payLink.addEventListener('click', function(event) {
+        event.preventDefault();
+        startStripeCheckout(activeReference, payLink);
+      });
     } else {
-      showState("Le lien Stripe associe a cette page est invalide. Merci de contacter DUNE Signature avant de poursuivre.", true);
+      showState("Ce lien de paiement ne contient pas de reference valide. Merci de contacter DUNE Signature avant de poursuivre.", true);
     }
   })();
 </script>
