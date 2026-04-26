@@ -1,0 +1,1906 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Espace Investisseur — DUNE Signature</title>
+<link rel="icon" href="d-logo.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#B8965A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="DUNE Investisseur">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, collection, getDocs, query, where, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js";
+import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBN5JMkzOkTDBrF9ApTA_eAbyM16b27r18",
+  authDomain: "espace-investisseur.firebaseapp.com",
+  projectId: "espace-investisseur",
+  storageBucket: "espace-investisseur.firebasestorage.app",
+  messagingSenderId: "188574262884",
+  appId: "1:188574262884:web:95b905268d48b16eb8e171"
+};
+
+const ADMIN_EMAIL = 'vianney@dunesignature.com';
+const VIANNEY_SIGNATURE_PHOTO_URL = 'https://res.cloudinary.com/dlgysdnvr/image/upload/v1776512497/te-le-chargement-_3_b4ejsz.png';
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+let currentInvestorId = null;
+let currentInvestorEmail = '';
+let currentInvestorName = '';
+
+function showInvestorToast(message, tone = 'success') {
+  const toast = document.getElementById('pay-toast');
+  const icon = document.getElementById('pay-toast-icon');
+  const text = document.getElementById('pay-toast-text');
+  if (!toast || !icon || !text) return;
+
+  if (tone === 'error') {
+    icon.className = 'pay-toast-icon pay-toast-error';
+    icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
+  } else {
+    icon.className = 'pay-toast-icon pay-toast-success';
+    icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>';
+  }
+
+  text.textContent = message;
+  toast.style.display = 'flex';
+  setTimeout(() => { toast.style.display = 'none'; }, 5000);
+}
+
+// Currency conversion
+const RATES = { EUR: 1, USD: 1.08, XOF: 655.96, AED: 3.97 };
+const SYMBOLS = { EUR: '€', USD: '$', XOF: 'FCFA', AED: 'AED' };
+let currentCurrency = 'EUR';
+let basePrice = 0;
+
+window.setCurrency = function(c) {
+  currentCurrency = c;
+  document.querySelectorAll('.currency-btn').forEach(b => b.classList.toggle('active', b.dataset.cur === c));
+  updatePriceDisplay();
+};
+
+function updatePriceDisplay() {
+  const converted = Math.round(basePrice * RATES[currentCurrency]);
+  const formatted = converted.toLocaleString('fr-FR');
+  document.querySelectorAll('.price-dynamic').forEach(el => {
+    el.textContent = `${formatted} ${SYMBOLS[currentCurrency]}`;
+  });
+}
+
+function monthsUntil(dateStr) {
+  if (!dateStr) return null;
+  const target = new Date(dateStr);
+  const now = new Date();
+  const months = (target.getFullYear() - now.getFullYear()) * 12 + (target.getMonth() - now.getMonth());
+  return Math.max(0, months);
+}
+
+function formatDate(dateStr) {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  return d.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' });
+}
+
+const ATLANTIS_START_DATE = '2026-05-01';
+const ATLANTIS_TEMPLATE_KEYS = new Set(['atlantis', 'atlantis_v2']);
+
+function isAtlantisInvestor(data = {}) {
+  if (ATLANTIS_TEMPLATE_KEYS.has(data.projectTemplate)) return true;
+  const context = `${data.project || ''} ${data.property || ''}`.toLowerCase();
+  return context.includes('atlantis');
+}
+
+function getConstructionStartDate(data = {}) {
+  const raw = data.constructionStart || '';
+  if (!isAtlantisInvestor(data)) return raw;
+  return !raw || raw === '2026-10-01' ? ATLANTIS_START_DATE : raw;
+}
+
+const STATUS_LABELS = { 'pre-reserved': 'Pré-réservé', 'reserved': 'Réservé', 'signed': 'Signé', 'delivered': 'Livré' };
+
+// Project templates (same as admin)
+const DEPOSIT_EUR = 1500; // 1 000 000 FCFA
+const PROJECT_SCHEDULES = {
+  atlantis: [
+    { phase: 'Réservation', pct: 10, due: 'Signature' },
+    { phase: 'Démarrage travaux', milestone: true, due: '1er mai 2026' },
+    { phase: 'Début Gros Œuvre', pct: 20, due: 'Oct. 2026' },
+    { phase: 'Milieu Gros Œuvre', pct: 25, due: 'Mars 2027' },
+    { phase: 'Début Second Œuvre', pct: 20, due: 'Juin 2027' },
+    { phase: 'Milieu Second Œuvre', pct: 20, due: 'Sept. 2027' },
+    { phase: 'Réception', pct: 5, due: 'Déc. 2027' }
+  ],
+  atlantis_v2: [
+    { phase: 'Dépôt de réservation', fixedEUR: DEPOSIT_EUR, due: 'À la réservation', isDeposit: true },
+    { phase: 'Signature', pct: 10, due: 'Signature', deductDeposit: true },
+    { phase: 'Démarrage travaux', milestone: true, due: '1er mai 2026' },
+    { phase: 'Début Gros Œuvre', pct: 20, due: 'Oct. 2026' },
+    { phase: 'Milieu Gros Œuvre', pct: 25, due: 'Mars 2027' },
+    { phase: 'Début Second Œuvre', pct: 20, due: 'Juin 2027' },
+    { phase: 'Milieu Second Œuvre', pct: 20, due: 'Sept. 2027' },
+    { phase: 'Réception', pct: 5, due: 'Déc. 2027' }
+  ]
+};
+const PROJECT_TIMELINES = {
+  atlantis_v2: [
+    { name: 'Signature du contrat', done: true, badge: 'Signé' },
+    { name: 'Phase préparatoire & administrative', done: false, badge: 'En cours' },
+    { name: 'Terrassement & fondations', date: 'Dès mai 2026' },
+    { name: 'Structure & élévation des murs', date: 'Jan. – Juin 2027' },
+    { name: 'Second œuvre, menuiseries & finitions', date: 'Juin – Nov. 2027' },
+    { name: 'Livraison & remise des clés', date: 'Décembre 2027' }
+  ],
+  atlantis: [
+    { name: 'Signature du contrat', done: true, badge: 'Signé' },
+    { name: 'Phase préparatoire & administrative', done: false, badge: 'En cours' },
+    { name: 'Terrassement & fondations', date: 'Dès mai 2026' },
+    { name: 'Structure & élévation des murs', date: 'Jan. – Juin 2027' },
+    { name: 'Second œuvre, menuiseries & finitions', date: 'Juin – Nov. 2027' },
+    { name: 'Livraison & remise des clés', date: 'Décembre 2027' }
+  ]
+};
+
+function renderSchedule(priceEUR, templateKey) {
+  const schedule = PROJECT_SCHEDULES[templateKey];
+  if (!schedule || !priceEUR) return;
+  const card = document.getElementById('schedule-card');
+  card.style.display = '';
+  const body = document.getElementById('schedule-body');
+  const foot = document.getElementById('schedule-foot');
+  const totalEl = document.getElementById('schedule-total');
+  const rate = RATES[currentCurrency];
+  const sym = SYMBOLS[currentCurrency];
+  let totalPct = 0;
+  let totalAmount = 0;
+  body.innerHTML = schedule.map(s => {
+    let amount, pctLabel;
+    if (s.isDeposit) {
+      amount = Math.round(s.fixedEUR * rate);
+      pctLabel = '—';
+    } else if (s.milestone) {
+      amount = 0;
+      pctLabel = '—';
+    } else {
+      const baseAmount = Math.round(priceEUR * rate * s.pct / 100);
+      amount = s.deductDeposit ? baseAmount - Math.round(DEPOSIT_EUR * rate) : baseAmount;
+      pctLabel = s.pct + '%';
+      totalPct += s.pct;
+    }
+    totalAmount += amount;
+    const note = s.deductDeposit ? ' <span style="font-size:10px;color:var(--muted)">(−dépôt)</span>' : '';
+    const amountLabel = s.milestone ? '' : `${amount.toLocaleString('fr-FR')} ${sym}`;
+    return `<tr>
+      <td>${s.phase}${note}</td>
+      <td>${pctLabel}</td>
+      <td class="schedule-amount">${amountLabel}</td>
+      <td class="schedule-due">${s.due}</td>
+    </tr>`;
+  }).join('');
+  foot.innerHTML = `<tr>
+    <td>Total</td>
+    <td>${totalPct}%</td>
+    <td class="schedule-amount">${totalAmount.toLocaleString('fr-FR')} ${sym}</td>
+    <td></td>
+  </tr>`;
+  totalEl.textContent = `${totalPct}% du prix · ${schedule.length} versements`;
+}
+
+// Override updatePriceDisplay to also update schedule
+const _origUpdatePrice = updatePriceDisplay;
+let _currentTemplateKey = null;
+updatePriceDisplay = function() {
+  _origUpdatePrice();
+  // Re-render full schedule with new currency
+  if (_currentTemplateKey && basePrice) renderSchedule(basePrice, _currentTemplateKey);
+  // Update extra property prices
+  document.querySelectorAll('.price-extra').forEach(el => {
+    const p = parseInt(el.dataset.price) || 0;
+    const converted = Math.round(p * RATES[currentCurrency]);
+    el.textContent = `${converted.toLocaleString('fr-FR')} ${SYMBOLS[currentCurrency]}`;
+  });
+};
+
+// Load investor view
+async function loadInvestorView(investorData, investorId, photoURL, allProperties) {
+  currentInvestorId = investorId;
+  const d = investorData || {};
+  currentInvestorEmail = d.email || '';
+  currentInvestorName = d.displayName || '';
+  const displayName = d.displayName || 'Investisseur';
+  const firstName = displayName.split(' ')[0];
+  const initials = displayName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+  const photo = d.photoURL || photoURL;
+
+  // Header
+  const topbarAvatar = document.querySelector('.topbar-avatar');
+  if (photo) topbarAvatar.innerHTML = `<img src="${photo}" alt="${initials}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`;
+  else topbarAvatar.textContent = initials;
+  document.querySelector('.topbar-user span').textContent = firstName;
+  document.querySelector('.sidebar-owner-name').textContent = displayName;
+  document.getElementById('greeting').textContent = `Bonjour ${firstName}`;
+  document.getElementById('pass-name').textContent = displayName;
+
+  // Price
+  basePrice = parseInt(d.price) || 0;
+  updatePriceDisplay();
+
+  // KPIs
+  document.getElementById('kpi-lot').textContent = d.lot ? `${d.propertyType || 'Bien'} · ${d.lot}` : '—';
+  const startDate = getConstructionStartDate(d);
+  const deliveryDate = d.deliveryDate;
+  document.getElementById('kpi-start').textContent = formatDate(startDate);
+  document.getElementById('kpi-delivery').textContent = formatDate(deliveryDate);
+  const mStart = monthsUntil(startDate);
+  const mDelivery = monthsUntil(deliveryDate);
+  document.getElementById('kpi-start-sub').textContent = mStart !== null ? (mStart === 0 ? 'Ce mois-ci' : `Dans ~${mStart} mois`) : '';
+  document.getElementById('kpi-delivery-sub').textContent = mDelivery !== null ? `~${mDelivery} mois` : '';
+
+  // Alert
+  const statusLabel = STATUS_LABELS[d.status] || d.status || '';
+  document.getElementById('alert-text').innerHTML = d.lot
+    ? `${statusLabel} · <strong style="color:var(--accent)">${d.lot} confirmé.</strong> ${startDate ? 'Chantier démarre en ' + formatDate(startDate) : ''}`
+    : 'Bienvenue dans votre espace investisseur.';
+
+  // Property card
+  const propCard = document.getElementById('property-card');
+  if (d.property) {
+    propCard.style.display = '';
+    document.getElementById('prop-name').textContent = d.property || '';
+    document.getElementById('prop-location').textContent = d.project || '';
+    const propImg = document.getElementById('prop-image');
+    if (d.propertyImage) { propImg.src = d.propertyImage; propImg.style.display = ''; }
+    else propImg.style.display = 'none';
+    // Badges
+    const badges = document.getElementById('prop-badges');
+    badges.innerHTML = '';
+    if (d.surface) badges.innerHTML += `<span class="prop-badge">${d.surface} M²</span>`;
+    if (d.view) badges.innerHTML += `<span class="prop-badge">${d.view.toUpperCase()}</span>`;
+    if (d.floor) badges.innerHTML += `<span class="prop-badge">ÉTAGE ${d.floor}</span>`;
+    badges.innerHTML += `<span class="prop-badge prop-badge-status">${statusLabel}</span>`;
+    document.getElementById('prop-ref').textContent = [d.propertyType, d.lot, d.building].filter(Boolean).join(' · ');
+    // Floor plan
+    const planBtn = document.getElementById('prop-plan-btn');
+    if (d.floorPlanURL) { planBtn.href = d.floorPlanURL; planBtn.style.display = ''; }
+    else planBtn.style.display = 'none';
+  } else {
+    propCard.style.display = 'none';
+  }
+
+  // Additional properties (if investor has multiple)
+  const extraProps = document.getElementById('extra-properties');
+  extraProps.innerHTML = '';
+  const props = allProperties || [];
+  if (props.length > 1) {
+    for (let i = 1; i < props.length; i++) {
+      const p = props[i];
+      const pStatus = STATUS_LABELS[p.status] || p.status || '';
+      const pPrice = parseInt(p.price) || 0;
+      const pConverted = Math.round(pPrice * RATES[currentCurrency]);
+      extraProps.innerHTML += `
+        <div class="card reveal" style="margin-top:.85rem">
+          <div class="card-header">
+            <div><div class="card-title">${p.property || 'Bien'}</div><div class="card-subtitle">${[p.propertyType, p.lot, p.building].filter(Boolean).join(' · ')}</div></div>
+            <span class="kpi-pill">${pStatus}</span>
+          </div>
+          <div class="card-body">
+            <div class="prop-row">
+              ${p.propertyImage ? `<img class="prop-img" src="${p.propertyImage}" alt="">` : ''}
+              <div>
+                <div class="prop-location">${p.project || ''}</div>
+                <div class="prop-badges" style="margin-top:.4rem">
+                  ${p.surface ? `<span class="prop-badge">${p.surface} M²</span>` : ''}
+                  ${p.view ? `<span class="prop-badge">${p.view.toUpperCase()}</span>` : ''}
+                  ${p.floor ? `<span class="prop-badge">ÉTAGE ${p.floor}</span>` : ''}
+                </div>
+                <div style="font-family:var(--serif);font-size:18px;color:var(--accent);margin-top:.5rem" class="price-extra" data-price="${pPrice}">${pConverted.toLocaleString('fr-FR')} ${SYMBOLS[currentCurrency]}</div>
+              </div>
+            </div>
+            ${p.floorPlanURL ? `<a href="${p.floorPlanURL}" target="_blank" class="plan-link" style="margin-top:.75rem"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="3" x2="9" y2="21"/></svg>Voir le plan</a>` : ''}
+          </div>
+        </div>`;
+    }
+  }
+
+  // Progress
+  const progress = parseInt(d.progress) || 0;
+  document.getElementById('progress-pct').textContent = progress + '%';
+  document.getElementById('progress-fill').style.width = progress + '%';
+
+  // Timeline — use project template if available
+  const timeline = document.getElementById('timeline');
+  timeline.innerHTML = '';
+  const tplKey = d.projectTemplate;
+  if (tplKey && PROJECT_TIMELINES[tplKey]) {
+    const tplTimeline = PROJECT_TIMELINES[tplKey];
+    tplTimeline.forEach((step, i) => {
+      const progressIdx = Math.floor((progress / 100) * tplTimeline.length);
+      const isDone = i < progressIdx || (i === 0 && progress > 0);
+      const isActive = i === progressIdx && progress > 0 && progress < 100;
+      const date = step.date || (i === 0 && d.signatureDate ? formatDate(d.signatureDate) : '');
+      const badge = isDone ? (step.badge || 'Terminé') : (isActive ? 'En cours' : null);
+      timeline.innerHTML += buildTimelineItem(step.name, date, isDone || isActive, badge);
+    });
+  } else {
+    if (d.signatureDate) timeline.innerHTML += buildTimelineItem('Signature du contrat', formatDate(d.signatureDate), true, 'Signé');
+    if (startDate) {
+      const started = new Date(startDate) <= new Date();
+      timeline.innerHTML += buildTimelineItem('Démarrage chantier', formatDate(startDate), started, started ? 'En cours' : null);
+    }
+    if (d.deliveryDate) timeline.innerHTML += buildTimelineItem('Livraison & remise des clés', formatDate(d.deliveryDate), false, null);
+  }
+
+  // Payment schedule
+  _currentTemplateKey = tplKey;
+  if (tplKey && PROJECT_SCHEDULES[tplKey] && basePrice > 0) {
+    renderSchedule(basePrice, tplKey);
+  }
+
+  // Payment section data
+  payInvestorEmail = d.email || '';
+  payInvestorName = d.displayName || '';
+  paySchedule = { templateKey: tplKey };
+  populatePayEcheances();
+
+  // Sidebar footer
+  if (d.deliveryDate) {
+    document.getElementById('sidebar-delivery').innerHTML = `Livraison estimée<br><strong style="color:var(--text)">${formatDate(d.deliveryDate)}</strong>`;
+    document.querySelector('.sidebar-footer-link')?.remove();
+  }
+
+  // Dedicated contact — Youssou for his clients, Vianney by default
+  const CONTACTS = {
+    youssou: { name: 'Youssou Samb', role: 'Associé — Opérateur Sénégal', initials: 'YS', email: 'samb@dunesignature.com', whatsapp: '' },
+    default: { name: 'Vianney Merian', role: 'Président · Dune Signature', initials: 'VM', email: 'vianney@dunesignature.com', whatsapp: '971502058194', photoURL: VIANNEY_SIGNATURE_PHOTO_URL }
+  };
+  const contactKey = (d.contactPerson || '').toLowerCase();
+  const ct = CONTACTS[contactKey] || CONTACTS.default;
+  const contactBox = document.getElementById('contact-dedicated');
+  contactBox.innerHTML = `
+    <div class="contact-row">
+      <div class="contact-avatar">${ct.photoURL ? `<img src="${ct.photoURL}" alt="${ct.name}">` : `<span style="font-size:11px;font-weight:600;color:var(--accent)">${ct.initials}</span>`}</div>
+      <div>
+        <div class="contact-name">${ct.name}</div>
+        <div class="contact-role">${ct.role}</div>
+      </div>
+    </div>
+    <div class="contact-btns">
+      ${ct.whatsapp ? `<a href="https://wa.me/${ct.whatsapp}" target="_blank" rel="noopener" class="contact-btn contact-btn-wa"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>WhatsApp</a>` : ''}
+      <a href="mailto:${ct.email}" class="contact-btn contact-btn-mail"><svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>Email</a>
+    </div>`;
+
+  // Documents from Firestore only
+  if (investorId) {
+    const docsSnap = await getDocs(collection(db, 'investors', investorId, 'documents'));
+    const docList = document.getElementById('docs-list');
+    const docRecent = document.getElementById('docs-recent');
+    if (docsSnap.empty) {
+      docList.innerHTML = '<div style="padding:1.5rem;text-align:center;color:var(--muted)">Aucun document pour le moment.</div>';
+      docRecent.innerHTML = '<div style="padding:1rem;text-align:center;font-size:12px;color:var(--muted)">Aucun document.</div>';
+    } else {
+      let html = '';
+      let recentHtml = '';
+      let count = 0;
+      docsSnap.forEach(d => {
+        const doc = d.data();
+        html += `<a href="${doc.url}" target="_blank" class="doc-item">
+          <div class="doc-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+          <div class="doc-info"><div class="doc-name">${doc.name}</div><div class="doc-meta">${doc.category || ''} · ${doc.createdAt ? new Date(doc.createdAt.seconds*1000).toLocaleDateString('fr',{month:'short',year:'numeric'}) : ''}</div></div>
+          <div class="doc-dl"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></div>
+        </a>`;
+        if (count < 3) {
+          recentHtml += `<a href="${doc.url}" target="_blank" class="doc-item">
+            <div class="doc-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+            <div class="doc-info"><div class="doc-name">${doc.name}</div><div class="doc-meta">${doc.category || ''}</div></div>
+          </a>`;
+        }
+        count++;
+      });
+      docList.innerHTML = html;
+      docRecent.innerHTML = recentHtml;
+    }
+    document.getElementById('doc-count').textContent = docsSnap.size;
+  }
+  if (investorId) {
+    await loadDocumentRequests(investorId);
+    await loadContracts(investorId);
+  }
+  // Crypto payment — hidden by default, shown only if admin enabled it
+  const cryptoCard = document.getElementById('crypto-card');
+  if (cryptoCard) cryptoCard.style.display = d.cryptoEnabled ? '' : 'none';
+
+  checkSigningReturn();
+}
+
+function buildTimelineItem(name, date, done, badge) {
+  const dotClass = done ? 'tl-dot-done' : 'tl-dot-pending';
+  const cls = done ? '' : ' pending';
+  return `<div class="tl-item${cls}">
+    <div class="tl-dot-wrap"><div class="tl-dot ${dotClass}"></div></div>
+    <div class="tl-content">
+      <div class="tl-step-name">${name}</div>
+      <div class="tl-step-date">${badge ? '<span class="hi">' + badge + '</span> · ' : ''}${date}</div>
+    </div>
+    ${done ? '<div class="tl-check"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>' : ''}
+  </div>`;
+}
+
+// ─── CONTRATS DOCUSIGN ───
+async function loadContracts(investorId) {
+  try {
+    const snap = await getDocs(collection(db, 'investors', investorId, 'contracts'));
+    const card = document.getElementById('contracts-card');
+    const list = document.getElementById('contracts-list');
+    if (!card || !list) return;
+    if (snap.empty) { card.style.display = 'none'; return; }
+    let html = '';
+    let pendingCount = 0;
+    snap.forEach(d => {
+      const c = d.data();
+      const isPending = c.status === 'sent';
+      if (isPending) pendingCount++;
+      html += `<div style="display:flex;align-items:center;gap:.75rem;padding:.85rem 1.2rem;border-bottom:1px solid var(--border)">
+        <div class="doc-icon" style="background:${isPending ? 'var(--accent-soft)' : 'rgba(34,197,94,.08)'}">
+          <svg viewBox="0 0 24 24" style="stroke:${isPending ? 'var(--accent)' : '#22c55e'}"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:500;color:var(--text)">${c.documentName || c.subject || 'Contrat'}</div>
+          <div style="font-size:11px;color:var(--muted)">${isPending ? 'En attente de signature' : 'Signé'} · ${c.createdAt ? new Date(c.createdAt.seconds*1000).toLocaleDateString('fr') : ''}</div>
+        </div>
+        ${isPending ? `<button class="btn-sm btn-sm-primary" onclick="signContract('${c.envelopeId}','${d.id}')">Signer</button>` : '<span style="font-size:11px;font-weight:600;color:#22c55e">&#10003; Signé</span>'}
+      </div>`;
+    });
+    card.style.display = '';
+    list.innerHTML = html;
+    document.getElementById('contracts-count').textContent = pendingCount > 0 ? pendingCount + ' en attente' : 'Tous signés';
+  } catch(e) { console.warn('loadContracts:', e); }
+}
+
+window.signContract = async function(envelopeId, contractDocId) {
+  if (!currentInvestorId) return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const impersonate = params.get('impersonate');
+    let returnUrl = window.location.origin + '?signing=complete&envelope=' + envelopeId + '&contractDoc=' + contractDocId;
+    if (impersonate) returnUrl += '&impersonate=' + impersonate;
+    const res = await fetch('/.netlify/functions/docusign-sign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        envelopeId,
+        investorEmail: currentInvestorEmail,
+        investorName: currentInvestorName,
+        investorId: currentInvestorId,
+        returnUrl
+      })
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || 'Erreur DocuSign');
+    window.location.href = result.signingUrl;
+  } catch(err) {
+    alert('Erreur signature : ' + err.message);
+  }
+};
+
+function checkSigningReturn() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('signing') !== 'complete') return;
+  const envelopeId = params.get('envelope');
+  const contractDocId = params.get('contractDoc');
+  if (envelopeId && contractDocId && currentInvestorId) {
+    updateDoc(doc(db, 'investors', currentInvestorId, 'contracts', contractDocId), {
+      status: 'completed', signedAt: serverTimestamp()
+    }).then(() => { loadContracts(currentInvestorId); }).catch(e => console.warn('Update contract:', e));
+  }
+  const toast = document.getElementById('pay-toast');
+  const icon = document.getElementById('pay-toast-icon');
+  const text = document.getElementById('pay-toast-text');
+  icon.className = 'pay-toast-icon pay-toast-success';
+  icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>';
+  text.textContent = 'Contrat signé avec succès !';
+  toast.style.display = 'flex';
+  const clean = new URLSearchParams();
+  if (params.get('impersonate')) clean.set('impersonate', params.get('impersonate'));
+  window.history.replaceState({}, '', window.location.pathname + (clean.toString() ? '?' + clean.toString() : ''));
+  setTimeout(() => { toast.style.display = 'none'; }, 5000);
+}
+
+// ─── MES DOCUMENTS ───
+async function loadDocumentRequests(investorId) {
+  try {
+    const snap = await getDocs(collection(db, 'investors', investorId, 'document_requests'));
+    const requestsEl = document.getElementById('my-docs-requests');
+    const uploadedEl = document.getElementById('my-docs-uploaded');
+    if (!requestsEl || !uploadedEl) return;
+    let pendingHtml = '';
+    let uploadedHtml = '';
+    let pendingCount = 0;
+    snap.forEach(d => {
+      const r = d.data();
+      if (r.status === 'uploaded') {
+        uploadedHtml += `<a href="${r.url}" target="_blank" class="doc-item">
+          <div class="doc-icon" style="background:rgba(34,197,94,.08)"><svg viewBox="0 0 24 24" style="stroke:#22c55e"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+          <div class="doc-info"><div class="doc-name">${r.type}</div><div class="doc-meta">Envoyé${r.uploadedAt ? ' · ' + new Date(r.uploadedAt.seconds*1000).toLocaleDateString('fr') : ''}</div></div>
+          <div class="doc-dl"><svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#22c55e;fill:none;stroke-width:2;stroke-linecap:round"><polyline points="20 6 9 17 4 12"/></svg></div>
+        </a>`;
+      } else {
+        pendingCount++;
+        pendingHtml += `<div class="doc-request-item">
+          <div class="doc-request-info">
+            <div class="doc-request-icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+            <div>
+              <div class="doc-request-type">${r.type}</div>
+              <div class="doc-request-meta">${r.message || 'Veuillez envoyer ce document'}</div>
+            </div>
+          </div>
+          <div>
+            <input type="file" id="file-${d.id}" accept="image/*,.pdf" style="display:none" onchange="uploadRequestedDocument('${d.id}',this)">
+            <button class="btn-sm btn-sm-primary" onclick="document.getElementById('file-${d.id}').click()">
+              <svg viewBox="0 0 24 24" style="width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Envoyer
+            </button>
+          </div>
+        </div>`;
+      }
+    });
+    requestsEl.innerHTML = pendingHtml || '<div style="padding:1rem;text-align:center;color:var(--muted);font-size:13px">Aucune demande en attente.</div>';
+    uploadedEl.innerHTML = uploadedHtml || '<div style="padding:1rem;text-align:center;color:var(--muted);font-size:13px">Aucun document envoyé.</div>';
+    const badge = document.getElementById('my-doc-pending-badge');
+    if (badge) {
+      if (pendingCount > 0) { badge.textContent = pendingCount; badge.style.display = ''; }
+      else { badge.style.display = 'none'; }
+    }
+    const pendingText = document.getElementById('my-docs-pending-text');
+    if (pendingText) pendingText.textContent = pendingCount;
+    const freeUpload = document.getElementById('my-docs-free-upload');
+    if (freeUpload) freeUpload.style.display = pendingCount > 0 ? '' : 'none';
+  } catch(e) { console.warn('loadDocumentRequests:', e); }
+}
+
+window.uploadRequestedDocument = async function(requestId, input) {
+  const file = input.files[0];
+  if (!file || !currentInvestorId) return;
+  const btn = input.parentElement.querySelector('button');
+  btn.disabled = true;
+  btn.textContent = 'Envoi...';
+  try {
+    const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `investors/${currentInvestorId}/my_documents/${Date.now()}_${safeName}`;
+    const storageRef = ref(storage, storagePath);
+    await uploadBytes(storageRef, file);
+    const url = await getDownloadURL(storageRef);
+    await updateDoc(doc(db, 'investors', currentInvestorId, 'document_requests', requestId), {
+      status: 'uploaded', url, storagePath, fileName: file.name, uploadedAt: serverTimestamp()
+    });
+    await loadDocumentRequests(currentInvestorId);
+  } catch(err) {
+    alert('Erreur : ' + err.message);
+    btn.disabled = false;
+    btn.textContent = 'Envoyer';
+  }
+};
+
+window.uploadFreeDocument = async function() {
+  const file = document.getElementById('my-doc-file').files[0];
+  const type = document.getElementById('my-doc-type').value;
+  if (!file || !currentInvestorId) return;
+  const btn = document.getElementById('my-doc-upload-btn');
+  const statusEl = document.getElementById('my-doc-status');
+  btn.disabled = true;
+  btn.innerHTML = '<svg style="animation:spin 1s linear infinite;width:14px;height:14px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" fill="none" stroke-width="2" stroke-dasharray="50" stroke-dashoffset="10"/></svg> Envoi en cours...';
+  statusEl.textContent = '';
+  try {
+    const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `investors/${currentInvestorId}/my_documents/${Date.now()}_${safeName}`;
+    const storageRef = ref(storage, storagePath);
+    await uploadBytes(storageRef, file);
+    const url = await getDownloadURL(storageRef);
+    await addDoc(collection(db, 'investors', currentInvestorId, 'document_requests'), {
+      type, status: 'uploaded', url, storagePath, fileName: file.name,
+      uploadedAt: serverTimestamp(), selfUploaded: true
+    });
+    document.getElementById('my-doc-file').value = '';
+    statusEl.textContent = 'Document envoyé avec succès !';
+    statusEl.style.color = '#22c55e';
+    await loadDocumentRequests(currentInvestorId);
+  } catch(err) {
+    statusEl.textContent = 'Erreur : ' + err.message;
+    statusEl.style.color = '#ef4444';
+  }
+  btn.disabled = false;
+  btn.innerHTML = '<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Envoyer le document';
+};
+
+// Auth
+onAuthStateChanged(auth, async (user) => {
+  const loader = document.getElementById('auth-loader');
+  const appEl = document.getElementById('app');
+  const loginScreen = document.getElementById('login-screen');
+  const accessDenied = document.getElementById('access-denied');
+  const impersonateBanner = document.getElementById('impersonate-banner');
+
+  if (!user) {
+    loader.style.display = 'none';
+    loginScreen.style.display = 'flex';
+    appEl.style.display = 'none';
+    accessDenied.style.display = 'none';
+    return;
+  }
+
+  loginScreen.style.display = 'none';
+  const isAdmin = user.email === ADMIN_EMAIL;
+  const urlParams = new URLSearchParams(window.location.search);
+  const impersonateId = urlParams.get('impersonate');
+
+  if (impersonateId && isAdmin) {
+    const invDoc = await getDoc(doc(db, 'investors', impersonateId));
+    if (invDoc.exists()) {
+      // Load all properties for this investor (same email)
+      const impEmail = invDoc.data().email;
+      let impAllProps = [{ id: impersonateId, ...invDoc.data() }];
+      if (impEmail) {
+        const impSnap = await getDocs(query(collection(db, 'investors'), where('email', '==', impEmail)));
+        impAllProps = [];
+        impSnap.forEach(d => impAllProps.push({ id: d.id, ...d.data() }));
+      }
+      await loadInvestorView(invDoc.data(), impersonateId, invDoc.data().photoURL, impAllProps);
+      impersonateBanner.style.display = 'flex';
+      document.body.classList.add('has-impersonate');
+      impersonateBanner.querySelector('.impersonate-name').textContent = invDoc.data().displayName || invDoc.data().email;
+      loader.style.display = 'none';
+      appEl.style.display = 'block';
+      return;
+    }
+  }
+
+  const investorsSnap = await getDocs(query(collection(db, 'investors'), where('email', '==', user.email)));
+  if (investorsSnap.empty && !isAdmin) {
+    // Log denied attempt
+    await addDoc(collection(db, 'denied_attempts'), {
+      email: user.email,
+      displayName: user.displayName || '',
+      photoURL: user.photoURL || '',
+      timestamp: serverTimestamp()
+    });
+    loader.style.display = 'none';
+    appEl.style.display = 'none';
+    accessDenied.style.display = 'flex';
+    return;
+  }
+
+  // Collect all properties for this investor
+  const allProperties = [];
+  for (const invDoc of investorsSnap.docs) {
+    allProperties.push({ id: invDoc.id, ...invDoc.data() });
+    await setDoc(doc(db, 'investors', invDoc.id), { uid: user.uid, photoURL: user.photoURL || '', lastLogin: serverTimestamp() }, { merge: true });
+  }
+
+  // Load first property as main view
+  const mainProp = allProperties[0] || null;
+  await loadInvestorView(mainProp, mainProp?.id, user.photoURL, allProperties);
+  loader.style.display = 'none';
+  appEl.style.display = 'block';
+});
+
+window.handleSignOut = function() { signOut(auth).then(() => { window.location.href = 'index.html'; }); };
+window.handleGoogleSignIn = async function() {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch(e) { document.getElementById('login-error').textContent = 'Erreur de connexion.'; document.getElementById('login-error').style.display = 'block'; }
+};
+
+// ─── PAYMENT ───
+const STRIPE_PK = 'pk_live_51RRgyDRw4c4eyIvAN9hK7M6U57mlW22EVe91Jti58SxKoZYtQ9th0ipCkXTDf3H8W4sxFkMC2txWNFOlWAyK6H9p00nDa257pQ';
+let paySchedule = [];
+let payInvestorEmail = '';
+let payInvestorName = '';
+const PAYMENT_TRANSFER_DETAILS = {
+  eur: [
+    'Virement EUR',
+    'Titulaire : Dune Signature LLC',
+    'IBAN : BE61 9053 0488 1717',
+    'BIC / SWIFT : TRWIBEB1XXX',
+    'Banque : Wise',
+    'Adresse banque : Rue du Trône 100, 3rd floor, Brussels, 1050, Belgium',
+    'Libellé obligatoire : votre nom et prénom'
+  ].join('\n'),
+  xof: [
+    'Virement FCFA',
+    'Titulaire : DUNE SIGNATURE SASU',
+    'Adresse titulaire : Saly Portudal',
+    'Banque : NSIA Banque · Agence Ngaparou, Mbour, Sénégal',
+    'Code SWIFT : DBLNSNDA',
+    'Code banque : SN159',
+    'Code guichet : 09311',
+    'Numéro de compte : 260074431012',
+    'Clé RIB : 75',
+    'Identifiant inter : SN08',
+    'Contact : vianney@dunesignature.com · +221 77 487 34 84',
+    'Libellé obligatoire : votre nom et prénom'
+  ].join('\n')
+};
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'absolute';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.select();
+  document.execCommand('copy');
+  document.body.removeChild(textarea);
+}
+
+window.copyPaymentDetails = async function(key) {
+  try {
+    const details = PAYMENT_TRANSFER_DETAILS[key];
+    if (!details) throw new Error('Coordonnées introuvables.');
+    await copyTextToClipboard(details);
+    showInvestorToast(key === 'eur' ? 'Coordonnées EUR copiées.' : 'Coordonnées FCFA copiées.');
+  } catch (error) {
+    showInvestorToast(error?.message || 'Impossible de copier les coordonnées.', 'error');
+  }
+};
+
+// Populate payment echéances from schedule data
+function populatePayEcheances() {
+  const select = document.getElementById('pay-echeance-select');
+  if (!select) return;
+  select.innerHTML = '<option value="" disabled selected>— Choisir une échéance —</option>';
+  const tplKey = paySchedule.templateKey;
+  const schedule = PROJECT_SCHEDULES[tplKey];
+  if (!schedule || !basePrice) return;
+  schedule.forEach((s, i) => {
+    if (s.milestone) return;
+    let amountEUR;
+    if (s.isDeposit) {
+      amountEUR = s.fixedEUR;
+    } else {
+      amountEUR = Math.round(basePrice * s.pct / 100);
+      if (s.deductDeposit) amountEUR -= DEPOSIT_EUR;
+    }
+    const pctLabel = s.isDeposit ? '1M FCFA' : s.pct + '%';
+    const opt = document.createElement('option');
+    opt.value = JSON.stringify({ index: i, phase: s.phase, pct: s.pct || 0, amountEUR });
+    opt.textContent = `${s.phase} — ${pctLabel} — ${amountEUR.toLocaleString('fr-FR')} €`;
+    select.appendChild(opt);
+  });
+}
+
+window.togglePayMode = function() {
+  const mode = document.querySelector('input[name="pay-mode"]:checked')?.value;
+  document.getElementById('pay-echeance-section').style.display = mode === 'echeance' ? '' : 'none';
+  document.getElementById('pay-custom-section').style.display = mode === 'custom' ? '' : 'none';
+  document.getElementById('pay-summary').style.display = 'none';
+  document.getElementById('pay-stripe-btn').disabled = true;
+  document.getElementById('pay-error').style.display = 'none';
+  if (mode === 'custom') {
+    document.getElementById('pay-custom-amount').addEventListener('input', updateCustomAmount);
+  }
+};
+
+window.updatePayAmount = function() {
+  const select = document.getElementById('pay-echeance-select');
+  if (!select.value) return;
+  const data = JSON.parse(select.value);
+  document.getElementById('pay-summary').style.display = 'flex';
+  document.getElementById('pay-summary-amount').textContent = `${Math.round(data.amountEUR).toLocaleString('fr-FR')} EUR`;
+  document.getElementById('pay-stripe-btn').disabled = false;
+};
+
+function updateCustomAmount() {
+  const val = parseFloat(document.getElementById('pay-custom-amount').value);
+  if (val && val > 0) {
+    document.getElementById('pay-summary').style.display = 'flex';
+    document.getElementById('pay-summary-amount').textContent = `${Math.round(val).toLocaleString('fr-FR')} EUR`;
+    document.getElementById('pay-stripe-btn').disabled = false;
+  } else {
+    document.getElementById('pay-summary').style.display = 'none';
+    document.getElementById('pay-stripe-btn').disabled = true;
+  }
+}
+
+window.handleStripePay = async function() {
+  const btn = document.getElementById('pay-stripe-btn');
+  const errEl = document.getElementById('pay-error');
+  errEl.style.display = 'none';
+  btn.classList.add('pay-btn-loading');
+  btn.disabled = true;
+  btn.innerHTML = '<svg style="animation:spin 1s linear infinite" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="10"/></svg> Redirection en cours…';
+
+  try {
+    const mode = document.querySelector('input[name="pay-mode"]:checked')?.value;
+    let amountCents, description;
+
+    if (mode === 'echeance') {
+      const select = document.getElementById('pay-echeance-select');
+      const data = JSON.parse(select.value);
+      amountCents = data.amountEUR * 100;
+      description = `Échéance : ${data.phase} (${data.pct}%)`;
+    } else {
+      const val = parseFloat(document.getElementById('pay-custom-amount').value);
+      amountCents = Math.round(val * 100);
+      description = 'Paiement personnalisé';
+    }
+
+    const res = await fetch('/.netlify/functions/create-checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: amountCents,
+        currency: 'eur',
+        investorEmail: payInvestorEmail,
+        investorName: payInvestorName,
+        description,
+      }),
+    });
+
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || 'Erreur lors de la création du paiement');
+    window.location.href = result.url;
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.style.display = 'block';
+    btn.classList.remove('pay-btn-loading');
+    btn.disabled = false;
+    btn.innerHTML = '<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Payer par carte';
+  }
+};
+
+// Payment toast on return
+function checkPaymentReturn() {
+  const params = new URLSearchParams(window.location.search);
+  const status = params.get('payment');
+  if (!status) return;
+  const toast = document.getElementById('pay-toast');
+  const icon = document.getElementById('pay-toast-icon');
+  const text = document.getElementById('pay-toast-text');
+  if (status === 'success') {
+    icon.className = 'pay-toast-icon pay-toast-success';
+    icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>';
+    text.textContent = 'Paiement effectué avec succès !';
+  } else {
+    icon.className = 'pay-toast-icon pay-toast-error';
+    icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
+    text.textContent = 'Paiement annulé.';
+  }
+  toast.style.display = 'flex';
+  // Clean URL
+  window.history.replaceState({}, '', window.location.pathname + (params.get('impersonate') ? '?impersonate=' + params.get('impersonate') : ''));
+  setTimeout(() => { toast.style.display = 'none'; }, 5000);
+}
+checkPaymentReturn();
+</script>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#FAFAF9;
+  --surface:#FFFFFF;
+  --border:rgba(0,0,0,.08);
+  --text:#1A1A1A;
+  --text-secondary:rgba(26,26,26,.65);
+  --muted:rgba(26,26,26,.4);
+  --accent:#B8965A;
+  --accent-soft:rgba(184,150,90,.1);
+  --serif:'Playfair Display',Georgia,serif;
+  --sans:'Inter',system-ui,-apple-system,sans-serif;
+  --nav-h:64px;
+  --sidebar-w:240px;
+  --px:1.5rem;
+  --radius:16px;
+}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:400;-webkit-font-smoothing:antialiased;overflow-x:hidden;font-size:15px;line-height:1.6;min-height:100vh}
+
+/* TOPBAR */
+.topbar{position:fixed;top:0;left:0;right:0;z-index:100;height:var(--nav-h);padding:0 1.25rem 0 1rem;display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,.92);backdrop-filter:blur(20px);border-bottom:1px solid var(--border)}
+.topbar-left{display:flex;align-items:center;gap:1rem}
+.topbar-logo{display:flex;align-items:center;text-decoration:none}
+.topbar-sep{width:1px;height:18px;background:var(--border);flex-shrink:0}
+.topbar-section{font-size:11px;font-weight:400;color:var(--muted);letter-spacing:.06em;white-space:nowrap}
+.topbar-right{display:flex;align-items:center;gap:.6rem}
+.topbar-user{display:flex;align-items:center;gap:.55rem;font-size:13px;color:var(--text-secondary)}
+.topbar-avatar{width:30px;height:30px;border-radius:50%;background:var(--accent-soft);border:1px solid rgba(184,150,90,.2);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--accent);flex-shrink:0;overflow:hidden}
+.btn-exit{font-size:11px;font-weight:400;color:var(--muted);text-decoration:none;padding:.4rem .8rem;border:1px solid var(--border);border-radius:999px;background:transparent;cursor:pointer;font-family:var(--sans);transition:border-color .2s,color .2s;white-space:nowrap}
+.btn-exit:hover{border-color:rgba(0,0,0,.2);color:var(--text)}
+.sidebar-toggle{display:none;width:34px;height:34px;border-radius:8px;border:1px solid var(--border);background:rgba(0,0,0,.02);align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.sidebar-toggle svg{width:15px;height:15px;stroke:var(--text);fill:none;stroke-width:2;stroke-linecap:round}
+
+/* LAYOUT */
+.layout{display:flex;padding-top:var(--nav-h);min-height:100vh}
+
+/* SIDEBAR */
+.sidebar{width:var(--sidebar-w);flex-shrink:0;position:fixed;top:var(--nav-h);left:0;bottom:0;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;z-index:50;transition:transform .3s ease}
+.sidebar-owner{padding:1.25rem 1rem .9rem;border-bottom:1px solid var(--border)}
+.sidebar-owner-label{font-size:9px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
+.sidebar-owner-name{font-family:var(--serif);font-size:16px;font-weight:400;color:var(--text);margin-bottom:.25rem}
+.sidebar-owner-tag{display:inline-flex;align-items:center;gap:5px;font-size:9px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border:1px solid rgba(184,150,90,.16);padding:3px 8px;border-radius:999px}
+.sidebar-owner-dot{width:5px;height:5px;border-radius:50%;background:var(--accent);flex-shrink:0}
+.sidebar-nav{padding:.75rem 0;flex:1}
+.sidebar-group-title{font-size:9px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);padding:.6rem 1rem .3rem;margin-top:.25rem}
+.sidebar-item{display:flex;align-items:center;gap:.65rem;padding:.6rem 1rem;font-size:12.5px;font-weight:400;color:var(--text-secondary);cursor:pointer;text-decoration:none;transition:color .2s,background .2s;border-left:2px solid transparent}
+.sidebar-item:hover{color:var(--text);background:rgba(0,0,0,.02)}
+.sidebar-item.active{color:var(--text);background:var(--accent-soft);border-left-color:var(--accent)}
+.sidebar-item svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.sidebar-badge{margin-left:auto;font-size:9px;font-weight:600;padding:2px 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.sidebar-badge-grey{background:rgba(0,0,0,.05);color:var(--muted)}
+.sidebar-footer{padding:.9rem 1rem;border-top:1px solid var(--border)}
+.sidebar-footer-text{font-size:11px;color:var(--muted);line-height:1.55}
+.sidebar-footer-link{display:block;font-size:11px;color:var(--accent);margin-top:.35rem;text-decoration:none}
+
+.sidebar-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:49}
+.sidebar-overlay.open{display:block}
+
+/* MAIN */
+.main{flex:1;margin-left:var(--sidebar-w);padding:2rem var(--px) 4rem;min-width:0}
+.main-inner{max-width:940px;margin:0 auto}
+
+/* PAGE HEADER */
+.page-header{margin-bottom:1.75rem}
+.page-title-label{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:.35rem}
+.page-title{font-family:var(--serif);font-size:clamp(22px,3vw,32px);font-weight:400;color:var(--text);line-height:1.1}
+.page-subtitle{font-size:13px;font-weight:300;color:var(--text-secondary);margin-top:.3rem}
+
+/* CURRENCY */
+.currency-bar{display:flex;gap:.3rem;margin-bottom:1.2rem}
+.currency-btn{padding:.3rem .7rem;font-size:11px;font-weight:500;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font-family:var(--sans);transition:all .15s}
+.currency-btn.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+/* BUTTONS */
+.btn-sm{display:inline-flex;align-items:center;gap:.4rem;padding:.45rem .9rem;font-size:12px;font-weight:500;border-radius:999px;cursor:pointer;font-family:var(--sans);transition:all .2s;text-decoration:none;white-space:nowrap}
+.btn-sm-primary{background:var(--accent);color:#fff;border:none}
+.btn-sm-secondary{background:rgba(0,0,0,.03);color:var(--text-secondary);border:1px solid var(--border)}
+.btn-sm-secondary:hover{border-color:rgba(0,0,0,.18);color:var(--text)}
+
+/* KPI */
+.kpi-row{display:grid;grid-template-columns:repeat(3,1fr);gap:.85rem;margin-bottom:1.5rem}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1.1rem 1.2rem;display:flex;flex-direction:column;gap:.3rem}
+.kpi-label{font-size:10px;color:var(--muted);letter-spacing:.04em}
+.kpi-val{font-family:var(--serif);font-size:26px;color:var(--text);line-height:1}
+.kpi-sub{font-size:10px;color:var(--muted);margin-top:.1rem}
+.kpi-pill{display:inline-flex;font-size:9px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+
+/* ALERT */
+.alert{display:flex;align-items:center;gap:.75rem;padding:1rem 1.2rem;border-radius:var(--radius);margin-bottom:1.25rem;background:var(--accent-soft);border:1px solid rgba(184,150,90,.15)}
+.alert-icon svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;flex-shrink:0}
+.alert-text{font-size:13px;color:var(--text-secondary);line-height:1.6}
+
+/* CARD */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.card-header{padding:1.1rem 1.2rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.card-title{font-size:13px;font-weight:500;color:var(--text)}
+.card-subtitle{font-size:11px;color:var(--muted);margin-top:.12rem}
+.card-body{padding:1.1rem 1.2rem}
+.card-action{font-size:11px;color:var(--accent);text-decoration:none;font-weight:500;white-space:nowrap}
+
+/* CONTENT GRID */
+.content-grid{display:grid;grid-template-columns:1fr 320px;gap:1.1rem}
+
+/* PROPERTY CARD */
+.prop-row{display:flex;gap:1rem;align-items:center}
+.prop-img{width:80px;height:80px;border-radius:12px;object-fit:cover;flex-shrink:0}
+.prop-name{font-size:15px;font-weight:500;color:var(--text)}
+.prop-location{font-size:12px;color:var(--muted);margin-top:.15rem}
+.prop-badges{display:flex;gap:.3rem;margin-top:.5rem;flex-wrap:wrap}
+.prop-badge{font-size:9px;font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.04);color:var(--text-secondary);text-transform:uppercase}
+.prop-badge-status{background:var(--accent-soft);color:var(--accent)}
+.prop-ref{font-size:11px;color:var(--muted);margin-bottom:.4rem}
+.plan-link{display:flex;align-items:center;gap:.5rem;margin-top:.9rem;padding:.65rem 1rem;border-radius:12px;background:rgba(0,0,0,.03);border:1px solid var(--border);font-size:12px;font-weight:500;color:var(--text);text-decoration:none;transition:background .15s}
+.plan-link:hover{background:rgba(0,0,0,.06)}
+.plan-link svg{width:16px;height:16px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;flex-shrink:0}
+
+/* PROGRESS */
+.progress-section{margin-bottom:1rem}
+.progress-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.45rem}
+.progress-label{font-size:11px;color:var(--text-secondary)}
+.progress-pct{font-size:12px;font-weight:600;color:var(--accent)}
+.progress-bar-bg{height:6px;background:rgba(0,0,0,.06);border-radius:999px;overflow:hidden}
+.progress-bar-fill{height:100%;background:var(--accent);border-radius:999px;transition:width .5s ease}
+
+/* TIMELINE */
+.timeline{position:relative;padding-left:24px}
+.timeline::before{content:'';position:absolute;left:7px;top:8px;bottom:8px;width:1px;background:var(--border)}
+.tl-item{position:relative;padding-bottom:1.2rem;display:flex;gap:.75rem;align-items:flex-start}
+.tl-item:last-child{padding-bottom:0}
+.tl-dot-wrap{position:relative;z-index:1;flex-shrink:0;margin-left:-24px}
+.tl-dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);background:var(--bg)}
+.tl-dot-done{background:var(--accent);border-color:var(--accent)}
+.tl-dot-pending{background:var(--bg);border-color:var(--border)}
+.tl-content{flex:1}
+.tl-step-name{font-size:13px;font-weight:500;color:var(--text)}
+.tl-step-date{font-size:11px;color:var(--muted);margin-top:.1rem}
+.tl-check svg{width:16px;height:16px;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round;flex-shrink:0}
+.hi{color:var(--accent);font-weight:600}
+.pending{opacity:.5}
+
+/* DOCUMENTS */
+.doc-item{display:flex;align-items:center;gap:.75rem;padding:.75rem 0;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;transition:opacity .15s}
+.doc-item:last-child{border-bottom:none}
+.doc-item:hover{opacity:.7}
+.doc-icon{width:36px;height:36px;border-radius:10px;background:rgba(239,68,68,.08);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.doc-icon svg{width:16px;height:16px;stroke:#ef4444;fill:none;stroke-width:1.5;stroke-linecap:round}
+.doc-info{flex:1;min-width:0}
+.doc-name{font-size:12px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.doc-meta{font-size:10px;color:var(--muted)}
+.doc-dl svg{width:14px;height:14px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round;flex-shrink:0}
+
+/* MES DOCUMENTS */
+.doc-request-item{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.85rem 0;border-bottom:1px solid var(--border)}
+.doc-request-item:last-child{border-bottom:none}
+.doc-request-info{display:flex;align-items:center;gap:.75rem;flex:1;min-width:0}
+.doc-request-icon{width:36px;height:36px;border-radius:10px;background:rgba(239,68,68,.08);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.doc-request-icon svg{width:16px;height:16px;stroke:#ef4444;fill:none;stroke-width:1.5;stroke-linecap:round}
+.doc-request-type{font-size:13px;font-weight:500;color:var(--text)}
+.doc-request-meta{font-size:11px;color:var(--muted);margin-top:.1rem}
+.my-doc-select{padding:.5rem .75rem;font-size:13px;font-family:var(--sans);border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);width:100%;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:2rem}
+.my-doc-select:focus{outline:none;border-color:var(--accent)}
+.my-doc-file-input{padding:.45rem .5rem;font-size:12px;font-family:var(--sans);border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);width:100%}
+.my-doc-file-input::file-selector-button{padding:.3rem .6rem;font-size:11px;font-family:var(--sans);border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.03);color:var(--text);cursor:pointer;margin-right:.5rem}
+
+/* CONTACT */
+.contact-row{display:flex;align-items:center;gap:.75rem;margin-bottom:.8rem}
+.contact-avatar{width:40px;height:40px;border-radius:50%;background:var(--accent-soft);border:1px solid rgba(184,150,90,.2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--accent);flex-shrink:0;overflow:hidden}
+.contact-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.contact-name{font-size:13px;font-weight:500;color:var(--text)}
+.contact-role{font-size:11px;color:var(--muted)}
+.contact-btns{display:flex;gap:.5rem}
+.contact-btn{display:inline-flex;align-items:center;gap:.4rem;padding:.45rem .9rem;font-size:11px;font-weight:500;border-radius:999px;text-decoration:none;transition:opacity .15s}
+.contact-btn:hover{opacity:.8}
+.contact-btn svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round}
+.contact-btn-wa{background:rgba(37,211,102,.1);color:#25D366;border:1px solid rgba(37,211,102,.15)}
+.contact-btn-mail{background:rgba(0,0,0,.03);color:var(--text-secondary);border:1px solid var(--border)}
+
+/* SCHEDULE TABLE */
+.schedule-table{width:100%;border-collapse:collapse;font-size:13px}
+.schedule-table th{font-size:9px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:.7rem 1.2rem;border-bottom:1px solid var(--border)}
+.schedule-table td{padding:.9rem 1.2rem;border-bottom:1px solid var(--border);color:var(--text)}
+.schedule-table tr:last-child td{border-bottom:none}
+.schedule-table .schedule-amount{font-family:var(--serif);font-weight:400;color:var(--accent)}
+.schedule-table th.schedule-amount{color:var(--muted);font-family:var(--sans)}
+.schedule-table .schedule-due{color:var(--muted);font-size:12px;text-align:right}
+.schedule-table th:last-child{text-align:right}
+.schedule-table tfoot td{font-weight:600;border-top:2px solid var(--border);padding:1rem 1.2rem}
+.schedule-table tfoot .schedule-amount{font-size:15px}
+
+/* PASS DUNE */
+.pass-dune{padding:1.2rem}
+.pass-dune-card{aspect-ratio:16/10;background:linear-gradient(145deg,#15130F 0%,#1E1A14 50%,#15130F 100%);border:1px solid rgba(196,165,90,.15);border-radius:16px;display:flex;flex-direction:column;justify-content:space-between;padding:1.5rem;position:relative;overflow:hidden;margin-bottom:1rem}
+.pass-dune-card::after{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.04) 45%,transparent 50%);animation:shimmer 6s ease-in-out infinite}
+@keyframes shimmer{0%,100%{transform:translateX(-100%)}50%{transform:translateX(100%)}}
+.pass-logo{position:relative;z-index:1}
+.pass-footer{position:relative;z-index:1}
+.pass-name{font-size:14px;font-weight:300;color:rgba(250,250,250,.7);letter-spacing:.05em}
+.pass-tier{font-size:10px;font-weight:500;letter-spacing:.3em;text-transform:uppercase;color:#C4A55A;margin-top:2px}
+.pass-title{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:.6rem}
+.pass-perks{display:flex;flex-direction:column;gap:.45rem}
+.pass-perk{display:flex;align-items:center;gap:.6rem;font-size:13px;font-weight:300;color:var(--text-secondary);line-height:1.4}
+.pass-perk::before{content:'';width:4px;height:4px;border-radius:50%;background:var(--accent);flex-shrink:0}
+
+/* PAYMENT */
+.pay-methods{display:flex;flex-direction:column;gap:1.1rem}
+.pay-card .card-body{padding:1.25rem 1.3rem}
+.pay-powered{font-size:10px;color:var(--muted);letter-spacing:.02em}
+.pay-badge-soon{font-size:9px;font-weight:600;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.05);color:var(--muted);letter-spacing:.04em}
+.pay-option-group{display:flex;gap:.6rem;margin-bottom:1rem;flex-wrap:wrap}
+.pay-radio-label{display:flex;align-items:center;gap:.45rem;font-size:13px;color:var(--text-secondary);cursor:pointer;padding:.5rem .85rem;border-radius:10px;border:1px solid var(--border);background:transparent;transition:all .15s}
+.pay-radio-label:has(input:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
+.pay-radio-label input{accent-color:var(--accent);margin:0}
+.pay-select{width:100%;padding:.65rem .9rem;font-size:13px;font-family:var(--sans);border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);outline:none;cursor:pointer;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:2rem;transition:border-color .15s}
+.pay-select:focus{border-color:var(--accent)}
+.pay-input-row{display:flex;gap:.5rem;align-items:stretch}
+.pay-input{flex:1;padding:.65rem .9rem;font-size:14px;font-family:var(--sans);border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);outline:none;transition:border-color .15s}
+.pay-input:focus{border-color:var(--accent)}
+.pay-input::placeholder{color:var(--muted)}
+.pay-static-currency{display:inline-flex;align-items:center;justify-content:center;min-width:92px;padding:0 .95rem;border-radius:10px;border:1px solid var(--border);background:rgba(184,150,90,.08);color:var(--text);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.pay-inline-note{margin-top:.55rem;font-size:12px;color:var(--text-secondary);line-height:1.6}
+.pay-select-sm{width:auto;min-width:100px;flex-shrink:0}
+.pay-summary{display:flex;align-items:center;justify-content:space-between;padding:.85rem 1rem;margin-top:1rem;border-radius:10px;background:rgba(184,150,90,.06);border:1px solid rgba(184,150,90,.12)}
+.pay-summary-label{font-size:12px;color:var(--text-secondary)}
+.pay-summary-amount{font-family:var(--serif);font-size:20px;color:var(--accent);font-weight:400}
+.pay-btn{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;padding:.8rem;margin-top:1rem;font-size:13px;font-weight:500;font-family:var(--sans);border-radius:12px;border:none;cursor:pointer;transition:all .2s}
+.pay-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.pay-btn-primary{background:var(--accent);color:#fff}
+.pay-btn-primary:hover:not(:disabled){background:#a6843f}
+.pay-btn-primary:disabled{opacity:.45;cursor:not-allowed}
+.pay-btn-loading{pointer-events:none;opacity:.7}
+.pay-error{margin-top:.6rem;padding:.6rem .8rem;border-radius:8px;background:rgba(239,68,68,.08);color:#dc2626;font-size:12px}
+.pay-note{margin-top:1rem;padding:.85rem 1rem;border-radius:12px;background:rgba(184,150,90,.06);border:1px solid rgba(184,150,90,.12);font-size:12px;color:var(--text-secondary);line-height:1.6}
+.pay-note strong{color:var(--text)}
+.pay-badge-live{font-size:9px;font-weight:600;padding:3px 8px;border-radius:999px;background:rgba(34,197,94,.12);color:#15803d;letter-spacing:.04em}
+.pay-transfer-alert{display:flex;gap:.75rem;align-items:flex-start;padding:1rem 1.05rem;border-radius:14px;background:rgba(184,150,90,.06);border:1px solid rgba(184,150,90,.12);margin-bottom:1rem}
+.pay-transfer-alert svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;margin-top:1px}
+.pay-transfer-alert strong{display:block;font-size:12px;color:var(--text);margin-bottom:.25rem}
+.pay-transfer-alert span{display:block;font-size:12px;color:var(--text-secondary);line-height:1.6}
+.pay-transfer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.pay-transfer-panel{border:1px solid var(--border);border-radius:16px;padding:1rem;background:rgba(0,0,0,.015)}
+.pay-transfer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.9rem}
+.pay-transfer-title{font-size:15px;font-weight:600;color:var(--text)}
+.pay-transfer-subtitle{font-size:11px;color:var(--muted);line-height:1.5;margin-top:.15rem}
+.pay-transfer-copy{display:inline-flex;align-items:center;justify-content:center;padding:.45rem .8rem;border-radius:999px;border:1px solid var(--border);background:var(--surface);font-size:11px;font-weight:600;font-family:var(--sans);color:var(--text);cursor:pointer;transition:opacity .15s,border-color .15s}
+.pay-transfer-copy:hover{opacity:.85;border-color:rgba(184,150,90,.35)}
+.pay-transfer-fields{display:flex;flex-direction:column;gap:.55rem}
+.pay-transfer-field{padding:.7rem .75rem;border-radius:12px;background:var(--surface);border:1px solid rgba(0,0,0,.05)}
+.pay-transfer-label{display:block;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:.18rem}
+.pay-transfer-value{display:block;font-size:13px;color:var(--text);line-height:1.55;word-break:break-word}
+.pay-transfer-footer{margin-top:.85rem;font-size:12px;color:var(--text-secondary);line-height:1.6}
+.pay-transfer-footer a{color:var(--accent);text-decoration:none}
+.pay-transfer-footer a:hover{text-decoration:underline}
+.pay-soon-content{display:flex;flex-direction:column;align-items:center;gap:.6rem;padding:1.5rem 1rem;text-align:center}
+.pay-soon-icon svg{width:32px;height:32px;stroke:var(--muted);fill:none;stroke-width:1;stroke-linecap:round;opacity:.5}
+.pay-soon-text{font-size:13px;color:var(--muted);line-height:1.6}
+.pay-toast{position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:.6rem;padding:.8rem 1.3rem;border-radius:12px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 30px rgba(0,0,0,.1);z-index:200;animation:toastIn .3s ease}
+@keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.pay-toast-icon svg{width:20px;height:20px;stroke-width:2;stroke-linecap:round;fill:none}
+.pay-toast-success svg{stroke:#22c55e}
+.pay-toast-error svg{stroke:#ef4444}
+.pay-toast-text{font-size:13px;color:var(--text)}
+
+/* GRISED (locked sections) */
+.grised-wrap{position:relative}
+.grised-section{filter:blur(3px);pointer-events:none;opacity:.4}
+.grised-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;z-index:2}
+.lock-icon svg{width:28px;height:28px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round}
+.lock-label{text-align:center;font-size:13px;color:var(--muted);line-height:1.6}
+
+/* REVEAL */
+.reveal{opacity:0;transform:translateY(12px);transition:opacity .45s ease,transform .45s ease}
+.reveal.in{opacity:1;transform:none}
+
+/* IMPERSONATE */
+.impersonate-banner{display:none;position:fixed;top:0;left:0;right:0;z-index:200;height:36px;background:#ef4444;color:#fff;align-items:center;justify-content:center;gap:.6rem;font-size:12px;font-weight:500;font-family:var(--sans)}
+.impersonate-banner button{background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.3);color:#fff;padding:2px 10px;border-radius:999px;font-size:11px;cursor:pointer;font-family:var(--sans)}
+.has-impersonate .topbar{top:36px}
+.has-impersonate .sidebar{top:calc(var(--nav-h) + 36px)}
+.has-impersonate .layout{padding-top:calc(var(--nav-h) + 36px)}
+
+/* AUTH */
+.auth-loader{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9999}
+.spinner{width:32px;height:32px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.login-screen{position:fixed;inset:0;background:var(--bg);display:none;align-items:center;justify-content:center;z-index:9998;flex-direction:column;gap:2rem;padding:2rem}
+.login-card{background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:2.5rem 2rem;max-width:400px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:1.2rem;box-shadow:0 8px 30px rgba(0,0,0,.06)}
+.login-card h2{font-family:var(--serif);font-size:24px;font-weight:400;color:var(--text)}
+.login-card p{font-size:13px;color:var(--text-secondary);line-height:1.6}
+.btn-google{display:inline-flex;align-items:center;gap:.7rem;padding:.7rem 1.5rem;font-size:14px;font-weight:500;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-family:var(--sans);transition:all .2s;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.btn-google:hover{border-color:rgba(0,0,0,.15);box-shadow:0 2px 8px rgba(0,0,0,.1)}
+.btn-google img{width:20px;height:20px}
+.login-error{font-size:12px;color:#ef4444;display:none}
+
+/* RESPONSIVE */
+@media(max-width:900px){
+  .content-grid{grid-template-columns:1fr}
+  .pay-transfer-grid{grid-template-columns:1fr}
+  .pay-transfer-head{flex-direction:column;align-items:flex-start}
+  .pay-transfer-copy{width:100%}
+}
+@media(max-width:700px){
+  :root{--px:.85rem;--sidebar-w:260px}
+  .sidebar{transform:translateX(-100%)}
+  .sidebar.open{transform:translateX(0)}
+  .main{margin-left:0}
+  .sidebar-toggle{display:flex}
+  .topbar-user span{display:none}
+  .topbar-section{display:none}
+  .topbar-sep{display:none}
+  .kpi-row{grid-template-columns:1fr 1fr;gap:.6rem}
+  .kpi{padding:.85rem .9rem}
+  .kpi-val{font-size:20px}
+  .card-body{padding:.85rem .9rem}
+  .card-header{padding:.85rem .9rem}
+  .prop-row{flex-direction:column;align-items:flex-start;gap:.6rem}
+  .prop-img{width:100%;height:160px;border-radius:10px}
+  .contact-btns{flex-direction:column;gap:.4rem}
+  .contact-btn{justify-content:center}
+  .alert{flex-direction:column;gap:.4rem;text-align:center;padding:.85rem}
+  .alert-text{font-size:12px}
+  .currency-bar{flex-wrap:wrap;gap:.25rem}
+  .page-title{font-size:22px}
+  .topbar{padding:0 .75rem}
+  .timeline{padding-left:20px}
+  .tl-dot-wrap{margin-left:-20px}
+  .progress-section{margin-bottom:.6rem}
+}
+@media(max-width:460px){
+  .kpi-row{grid-template-columns:1fr}
+  .prop-badges{gap:.2rem}
+  .prop-badge{font-size:8px;padding:2px 6px}
+}
+</style>
+</head>
+<body>
+
+<!-- IMPERSONATE BANNER -->
+<div class="impersonate-banner" id="impersonate-banner">
+  Vue en tant que <strong class="impersonate-name"></strong>
+  <button onclick="window.close(); if(!window.closed) window.location.href='https://app.dunesignature.com/admin.html'">Quitter la vue</button>
+</div>
+
+<!-- AUTH LOADER -->
+<div class="auth-loader" id="auth-loader"><div class="spinner"></div></div>
+
+<!-- LOGIN SCREEN -->
+<div class="login-screen" id="login-screen">
+  <div class="login-card">
+    <svg height="22" viewBox="0 0 260 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <text y="25" font-family="'Playfair Display', Georgia, serif" font-size="26" font-weight="400" fill="#1A1A1A" letter-spacing="4">DUNE</text>
+      <text x="118" y="25" font-family="'Inter', system-ui, sans-serif" font-size="9.5" font-weight="300" fill="rgba(26,26,26,0.4)" letter-spacing="5.5">SIGNATURE</text>
+    </svg>
+    <h2>Espace Investisseur</h2>
+    <p>Connectez-vous pour accéder à votre tableau de bord, vos documents et le suivi de votre investissement.</p>
+    <button type="button" class="btn-google" onclick="handleGoogleSignIn()">
+      <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google">
+      Se connecter avec Google
+    </button>
+    <div class="login-error" id="login-error"></div>
+  </div>
+</div>
+
+<!-- ACCESS DENIED -->
+<div class="login-screen" id="access-denied" style="display:none">
+  <div class="login-card">
+    <h2>Accès non autorisé</h2>
+    <p>Votre compte n'est pas encore associé à un espace investisseur.<br>Contactez notre équipe si besoin.</p>
+    <a href="mailto:vianney@dunesignature.com" class="btn-google" style="text-decoration:none">Contacter Dune Signature</a>
+    <button type="button" class="btn-google" onclick="handleSignOut()">Se déconnecter</button>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" style="display:none">
+
+<!-- TOPBAR -->
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="sidebar-toggle" id="sidebar-toggle"><svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+    <a href="index.html" class="topbar-logo">
+      <svg height="18" viewBox="0 0 260 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <text y="25" font-family="'Playfair Display', Georgia, serif" font-size="26" font-weight="400" fill="#1A1A1A" letter-spacing="4">DUNE</text>
+        <text x="118" y="25" font-family="'Inter', system-ui, sans-serif" font-size="9.5" font-weight="300" fill="rgba(26,26,26,0.4)" letter-spacing="5.5">SIGNATURE</text>
+      </svg>
+    </a>
+    <div class="topbar-sep"></div>
+    <span class="topbar-section">Espace investisseur</span>
+  </div>
+  <div class="topbar-right">
+    <div class="topbar-user">
+      <div class="topbar-avatar">IN</div>
+      <span>Investisseur</span>
+    </div>
+    <button type="button" class="btn-exit" onclick="handleSignOut()">Déconnexion</button>
+  </div>
+</header>
+
+<div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+<div class="layout">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-owner">
+      <div class="sidebar-owner-label">Mon compte</div>
+      <div class="sidebar-owner-name">Investisseur</div>
+      <div class="sidebar-owner-tag"><div class="sidebar-owner-dot"></div>Propriétaire actif</div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="sidebar-group-title">Vue d'ensemble</div>
+      <a class="sidebar-item active" href="#" onclick="showTab('dashboard',this);return false">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Dashboard
+      </a>
+      <a class="sidebar-item" href="#" onclick="showTab('documents',this);return false">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Documents
+        <span class="sidebar-badge" id="doc-count">0</span>
+      </a>
+      <a class="sidebar-item" href="#" onclick="showTab('mesdocuments',this);return false">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Mes Documents
+        <span class="sidebar-badge" id="my-doc-pending-badge" style="background:rgba(239,68,68,.12);color:#ef4444;display:none">0</span>
+      </a>
+      <a class="sidebar-item" href="#" onclick="showTab('paiement',this);return false">
+        <svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        Paiement
+      </a>
+      <div class="sidebar-group-title">Services</div>
+      <a class="sidebar-item" href="#" onclick="showTab('rendement',this);return false" style="opacity:.45">
+        <svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+        Rendement
+        <span class="sidebar-badge sidebar-badge-grey">Bientôt</span>
+      </a>
+      <a class="sidebar-item" href="#" onclick="showTab('retrait',this);return false" style="opacity:.45">
+        <svg viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        Retrait
+        <span class="sidebar-badge sidebar-badge-grey">Bientôt</span>
+      </a>
+      <a class="sidebar-item" href="#" onclick="showTab('sejours',this);return false" style="opacity:.45">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        Séjours
+        <span class="sidebar-badge sidebar-badge-grey">Bientôt</span>
+      </a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-footer-text" id="sidebar-delivery"></div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main">
+    <div class="main-inner">
+
+      <!-- DASHBOARD -->
+      <div id="tab-dashboard" class="tab-content">
+        <div class="page-header reveal">
+          <div class="page-title-label" id="greeting">Bonjour</div>
+          <h1 class="page-title">Votre espace investisseur</h1>
+        </div>
+
+        <!-- Currency selector -->
+        <div class="currency-bar reveal">
+          <button class="currency-btn active" data-cur="EUR" onclick="setCurrency('EUR')">EUR €</button>
+          <button class="currency-btn" data-cur="USD" onclick="setCurrency('USD')">USD $</button>
+          <button class="currency-btn" data-cur="XOF" onclick="setCurrency('XOF')">XOF FCFA</button>
+          <button class="currency-btn" data-cur="AED" onclick="setCurrency('AED')">AED</button>
+        </div>
+
+        <div class="kpi-row reveal">
+          <div class="kpi">
+            <div class="kpi-label">Valeur d'acquisition</div>
+            <div class="kpi-val price-dynamic">—</div>
+            <div class="kpi-sub"><span class="kpi-pill" id="kpi-lot">—</span></div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Démarrage chantier</div>
+            <div class="kpi-val" id="kpi-start">—</div>
+            <div class="kpi-sub" id="kpi-start-sub"></div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Livraison estimée</div>
+            <div class="kpi-val" id="kpi-delivery">—</div>
+            <div class="kpi-sub"><span class="kpi-pill" id="kpi-delivery-sub"></span></div>
+          </div>
+        </div>
+
+        <div class="alert reveal">
+          <div class="alert-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>
+          <div class="alert-text" id="alert-text">Bienvenue dans votre espace investisseur.</div>
+        </div>
+
+        <!-- Contracts to sign -->
+        <div class="card reveal" id="contracts-card" style="display:none;margin-bottom:1.1rem">
+          <div class="card-header">
+            <div><div class="card-title">Contrats à signer</div><div class="card-subtitle" id="contracts-count"></div></div>
+          </div>
+          <div id="contracts-list"></div>
+        </div>
+
+        <div class="content-grid">
+          <div style="display:flex;flex-direction:column;gap:1.1rem">
+
+            <!-- Property card -->
+            <div class="card reveal" id="property-card" style="display:none">
+              <div class="card-header">
+                <div><div class="card-title">Mon bien</div><div class="card-subtitle" id="prop-ref"></div></div>
+              </div>
+              <div class="card-body">
+                <div class="prop-row">
+                  <img id="prop-image" class="prop-img" src="" alt="" style="display:none">
+                  <div>
+                    <div class="prop-name" id="prop-name"></div>
+                    <div class="prop-location" id="prop-location"></div>
+                    <div class="prop-badges" id="prop-badges"></div>
+                  </div>
+                </div>
+                <a id="prop-plan-btn" href="#" target="_blank" class="plan-link" style="display:none">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                  Voir le plan de l'appartement
+                </a>
+              </div>
+            </div>
+
+            <!-- Extra properties -->
+            <div id="extra-properties"></div>
+
+            <!-- Progress -->
+            <div class="card reveal">
+              <div class="card-header"><div class="card-title">Avancement du projet</div></div>
+              <div class="card-body">
+                <div class="progress-section">
+                  <div class="progress-header">
+                    <div class="progress-label">Progression globale</div>
+                    <div class="progress-pct" id="progress-pct">0%</div>
+                  </div>
+                  <div class="progress-bar-bg"><div class="progress-bar-fill" id="progress-fill" style="width:0%"></div></div>
+                </div>
+                <div class="timeline" id="timeline"></div>
+              </div>
+            </div>
+
+            <!-- Payment schedule -->
+            <div class="card reveal" id="schedule-card" style="display:none">
+              <div class="card-header">
+                <div><div class="card-title">Échéancier de paiement</div><div class="card-subtitle" id="schedule-total"></div></div>
+              </div>
+              <div class="card-body" style="padding:0">
+                <table class="schedule-table">
+                  <thead>
+                    <tr><th>Phase</th><th>%</th><th class="schedule-amount">Montant</th><th>Échéance</th></tr>
+                  </thead>
+                  <tbody id="schedule-body"></tbody>
+                  <tfoot id="schedule-foot"></tfoot>
+                </table>
+              </div>
+            </div>
+
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:1.1rem">
+            <!-- Contact -->
+            <div class="card reveal">
+              <div class="card-header"><div class="card-title">Votre contact dédié</div></div>
+              <div class="card-body" id="contact-dedicated"></div>
+            </div>
+
+            <!-- Recent docs -->
+            <div class="card reveal">
+              <div class="card-header">
+                <div class="card-title">Documents récents</div>
+                <a href="#" onclick="showTab('documents');return false" class="card-action">Tout voir</a>
+              </div>
+              <div class="card-body" style="padding-top:.5rem" id="docs-recent">
+                <div style="padding:1rem;text-align:center;font-size:12px;color:var(--muted)">Aucun document.</div>
+              </div>
+            </div>
+
+            <!-- Pass Dune -->
+            <div class="card reveal" style="overflow:visible">
+              <div class="pass-dune">
+                <div class="pass-dune-card">
+                  <div class="pass-logo"><img src="d-logo.svg" alt="D" style="height:36px;opacity:.8;filter:drop-shadow(0 0 12px rgba(196,165,90,.15))"></div>
+                  <div class="pass-footer">
+                    <div class="pass-name" id="pass-name">Membre Investisseur</div>
+                    <div class="pass-tier">DUNE SIGNATURE</div>
+                  </div>
+                </div>
+                <div class="pass-perks">
+                  <div class="pass-title">Vos avantages</div>
+                  <div class="pass-perk">Accès prioritaire aux prochains projets</div>
+                  <div class="pass-perk">Dashboard avec suivi des revenus en temps réel</div>
+                  <div class="pass-perk">Réservation de votre bien en 1 clic</div>
+                  <div class="pass-perk">Accès au marché secondaire investisseurs</div>
+                  <div class="pass-perk">Tarifs préférentiels sur les prochains biens</div>
+                  <div class="pass-perk">Conciergerie dédiée</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DOCUMENTS -->
+      <div id="tab-documents" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Mes documents</div>
+          <h1 class="page-title">Centre de documents</h1>
+        </div>
+        <div class="card reveal">
+          <div class="card-body" id="docs-list">
+            <div style="padding:1.5rem;text-align:center;color:var(--muted)">Aucun document pour le moment.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MES DOCUMENTS (upload) -->
+      <div id="tab-mesdocuments" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Mes documents</div>
+          <h1 class="page-title">Envoyer mes documents</h1>
+          <div class="page-subtitle">Envoyez vos documents personnels de manière sécurisée</div>
+        </div>
+
+        <div class="card reveal">
+          <div class="card-header">
+            <div><div class="card-title">Documents demandés</div><div class="card-subtitle" style="margin-top:.12rem"><span id="my-docs-pending-text">0</span> en attente</div></div>
+          </div>
+          <div class="card-body" id="my-docs-requests">
+            <div style="padding:1rem;text-align:center;color:var(--muted);font-size:13px">Aucune demande en attente.</div>
+          </div>
+        </div>
+
+        <div class="card reveal" style="margin-top:1.1rem">
+          <div class="card-header"><div class="card-title">Documents envoyés</div></div>
+          <div class="card-body" id="my-docs-uploaded">
+            <div style="padding:1rem;text-align:center;color:var(--muted);font-size:13px">Aucun document envoyé.</div>
+          </div>
+        </div>
+
+        <div class="card reveal" id="my-docs-free-upload" style="margin-top:1.1rem;display:none">
+          <div class="card-header"><div class="card-title">Envoyer un document</div></div>
+          <div class="card-body">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin-bottom:.8rem">
+              <div>
+                <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:.3rem">Type de document</label>
+                <select id="my-doc-type" class="my-doc-select">
+                  <option value="Passeport">Passeport</option>
+                  <option value="Pièce d'identité">Pièce d'identité</option>
+                  <option value="Justificatif de domicile">Justificatif de domicile</option>
+                  <option value="RIB">RIB</option>
+                  <option value="Autre">Autre</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:.3rem">Fichier</label>
+                <input type="file" id="my-doc-file" accept="image/*,.pdf" class="my-doc-file-input">
+              </div>
+            </div>
+            <button class="btn-sm btn-sm-primary" id="my-doc-upload-btn" onclick="uploadFreeDocument()" style="width:100%;justify-content:center;padding:.65rem">
+              <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Envoyer le document
+            </button>
+            <div id="my-doc-status" style="font-size:12px;margin-top:.5rem;text-align:center"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAIEMENT -->
+      <div id="tab-paiement" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Paiement</div>
+          <h1 class="page-title">Effectuer un paiement</h1>
+          <div class="page-subtitle">Choisissez votre moyen de paiement</div>
+        </div>
+
+        <div class="pay-methods reveal">
+
+          <!-- CARTE BANCAIRE -->
+          <div class="card pay-card">
+            <div class="card-header">
+              <div class="card-title" style="display:flex;align-items:center;gap:.5rem">
+                <svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+                Carte bancaire
+              </div>
+              <span class="pay-powered">Powered by Stripe</span>
+            </div>
+            <div class="card-body">
+              <div class="pay-option-group">
+                <label class="pay-radio-label">
+                  <input type="radio" name="pay-mode" value="echeance" checked onchange="togglePayMode()">
+                  <span>Sélectionner une échéance</span>
+                </label>
+                <label class="pay-radio-label">
+                  <input type="radio" name="pay-mode" value="custom" onchange="togglePayMode()">
+                  <span>Montant personnalisé</span>
+                </label>
+              </div>
+
+              <!-- Échéance selector -->
+              <div id="pay-echeance-section">
+                <select id="pay-echeance-select" class="pay-select" onchange="updatePayAmount()">
+                  <option value="" disabled selected>— Choisir une échéance —</option>
+                </select>
+              </div>
+
+              <!-- Custom amount -->
+              <div id="pay-custom-section" style="display:none">
+                <div class="pay-input-row">
+                  <input type="number" id="pay-custom-amount" class="pay-input" placeholder="Montant en EUR" min="1" step="1">
+                  <div class="pay-static-currency" aria-hidden="true">EUR</div>
+                </div>
+                <div class="pay-inline-note">Le paiement par carte Stripe est disponible uniquement en euros. Les autres devises affichees dans votre espace restent indicatives.</div>
+              </div>
+
+              <div class="pay-summary" id="pay-summary" style="display:none">
+                <div class="pay-summary-label">Montant à payer</div>
+                <div class="pay-summary-amount" id="pay-summary-amount">—</div>
+              </div>
+
+              <div class="pay-note">
+                <strong>Paiement securise via Stripe Checkout.</strong> Reglez une echeance prevue ou un montant personnalise directement par carte bancaire en EUR.
+              </div>
+
+              <button class="pay-btn pay-btn-primary" id="pay-stripe-btn" onclick="handleStripePay()" disabled>
+                <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                Payer par carte
+              </button>
+              <div class="pay-error" id="pay-error" style="display:none"></div>
+            </div>
+          </div>
+
+          <!-- CRYPTO USDT -->
+          <div class="card pay-card" id="crypto-card" style="display:none">
+            <div class="card-header">
+              <div class="card-title" style="display:flex;align-items:center;gap:.5rem">
+                <svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/></svg>
+                Crypto · USDT
+              </div>
+              <span class="pay-badge-soon">Bientôt</span>
+            </div>
+            <div class="card-body">
+              <div class="pay-soon-content">
+                <div class="pay-soon-icon">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                </div>
+                <div class="pay-soon-text">Le paiement en USDT sera bientôt disponible.<br>Vous serez notifié dès l'activation.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIREMENT BANCAIRE -->
+          <div class="card pay-card">
+            <div class="card-header">
+              <div class="card-title" style="display:flex;align-items:center;gap:.5rem">
+                <svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round"><path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 14v3M12 14v3M16 14v3"/></svg>
+                Virement bancaire
+              </div>
+              <span class="pay-badge-live">Disponible</span>
+            </div>
+            <div class="card-body">
+              <div class="pay-transfer-alert">
+                <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+                <div>
+                  <strong>Libellé obligatoire</strong>
+                  <span>Merci d’indiquer votre nom et prénom dans le libellé du virement afin que nous puissions l’identifier rapidement.</span>
+                </div>
+              </div>
+
+              <div class="pay-transfer-grid">
+                <div class="pay-transfer-panel">
+                  <div class="pay-transfer-head">
+                    <div>
+                      <div class="pay-transfer-title">Virement en EUR</div>
+                      <div class="pay-transfer-subtitle">SEPA et transferts internationaux</div>
+                    </div>
+                    <button type="button" class="pay-transfer-copy" onclick="copyPaymentDetails('eur')">Copier</button>
+                  </div>
+                  <div class="pay-transfer-fields">
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Titulaire</span>
+                      <span class="pay-transfer-value">Dune Signature LLC</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">IBAN</span>
+                      <span class="pay-transfer-value">BE61 9053 0488 1717</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">BIC / Swift</span>
+                      <span class="pay-transfer-value">TRWIBEB1XXX</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Banque</span>
+                      <span class="pay-transfer-value">Wise, Rue du Trône 100, 3rd floor, Brussels, 1050, Belgium</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pay-transfer-panel">
+                  <div class="pay-transfer-head">
+                    <div>
+                      <div class="pay-transfer-title">Virement en FCFA</div>
+                      <div class="pay-transfer-subtitle">Compte local Sénégal · NSIA Banque</div>
+                    </div>
+                    <button type="button" class="pay-transfer-copy" onclick="copyPaymentDetails('xof')">Copier</button>
+                  </div>
+                  <div class="pay-transfer-fields">
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Titulaire</span>
+                      <span class="pay-transfer-value">DUNE SIGNATURE SASU</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Domiciliation</span>
+                      <span class="pay-transfer-value">NSIA Banque, Agence Ngaparou, Mbour, Sénégal</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Code Swift</span>
+                      <span class="pay-transfer-value">DBLNSNDA</span>
+                    </div>
+                    <div class="pay-transfer-field">
+                      <span class="pay-transfer-label">Références bancaires</span>
+                      <span class="pay-transfer-value">Identifiant inter SN08 · Code banque SN159 · Code guichet 09311 · N° compte 260074431012 · RIB 75</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pay-transfer-footer">
+                Après le virement, merci d’envoyer le justificatif à votre conseiller Dune.
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Payment success/cancel toast -->
+        <div class="pay-toast" id="pay-toast" style="display:none">
+          <div class="pay-toast-icon" id="pay-toast-icon"></div>
+          <div class="pay-toast-text" id="pay-toast-text"></div>
+        </div>
+      </div>
+
+      <!-- RENDEMENT -->
+      <div id="tab-rendement" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Rendement</div>
+          <h1 class="page-title">Suivi du rendement</h1>
+          <div class="page-subtitle">Disponible après la livraison</div>
+        </div>
+        <div class="grised-wrap reveal">
+          <div class="grised-section">
+            <div class="kpi-row">
+              <div class="kpi"><div class="kpi-label">Rendement annuel</div><div class="kpi-val">—</div></div>
+              <div class="kpi"><div class="kpi-label">Taux d'occupation</div><div class="kpi-val">—</div></div>
+              <div class="kpi"><div class="kpi-label">Revenus cumulés</div><div class="kpi-val">—</div></div>
+            </div>
+            <div class="card" style="margin-top:0">
+              <div class="card-header"><div class="card-title">Historique des revenus</div></div>
+              <div class="card-body"><div style="height:180px;background:rgba(0,0,0,.02);border-radius:10px;border:1px solid var(--border)"></div></div>
+            </div>
+          </div>
+          <div class="grised-overlay">
+            <div class="lock-icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+            <div class="lock-label">Disponible après la livraison</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RETRAIT -->
+      <div id="tab-retrait" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Retrait</div>
+          <h1 class="page-title">Demande de retrait</h1>
+          <div class="page-subtitle">Disponible après la livraison</div>
+        </div>
+        <div class="grised-wrap reveal">
+          <div class="grised-section">
+            <div class="kpi-row">
+              <div class="kpi"><div class="kpi-label">Solde disponible</div><div class="kpi-val">—</div></div>
+              <div class="kpi"><div class="kpi-label">Dernier versement</div><div class="kpi-val">—</div></div>
+              <div class="kpi"><div class="kpi-label">Total retiré</div><div class="kpi-val">—</div></div>
+            </div>
+            <div class="card" style="margin-top:0">
+              <div class="card-header"><div class="card-title">Historique des retraits</div></div>
+              <div class="card-body">
+                <div style="padding:1.5rem;text-align:center;color:var(--muted);font-size:13px">Aucun retrait pour le moment.</div>
+              </div>
+            </div>
+          </div>
+          <div class="grised-overlay">
+            <div class="lock-icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+            <div class="lock-label">Disponible après la livraison</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SÉJOURS -->
+      <div id="tab-sejours" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Séjours</div>
+          <h1 class="page-title">Réserver un séjour</h1>
+          <div class="page-subtitle">Disponible après la livraison</div>
+        </div>
+        <div class="grised-wrap reveal">
+          <div class="grised-section">
+            <div class="card">
+              <div class="card-header"><div class="card-title">Calendrier de disponibilité</div></div>
+              <div class="card-body"><div style="height:180px;background:rgba(0,0,0,.02);border-radius:10px;border:1px solid var(--border)"></div></div>
+            </div>
+          </div>
+          <div class="grised-overlay">
+            <div class="lock-icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+            <div class="lock-label">Disponible après la livraison</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+</div><!-- /app -->
+
+<script>
+// Sidebar mobile
+const toggle = document.getElementById('sidebar-toggle');
+const sidebar = document.getElementById('sidebar');
+const overlay = document.getElementById('sidebar-overlay');
+toggle.addEventListener('click', () => { sidebar.classList.toggle('open'); overlay.classList.toggle('open'); });
+overlay.addEventListener('click', () => { sidebar.classList.remove('open'); overlay.classList.remove('open'); });
+
+// Tab navigation
+function showTab(id, el) {
+  document.querySelectorAll('.tab-content').forEach(t => t.style.display = 'none');
+  const tab = document.getElementById('tab-' + id);
+  if (tab) tab.style.display = '';
+  document.querySelectorAll('.sidebar-item').forEach(s => s.classList.remove('active'));
+  if (el) el.classList.add('active');
+  else document.querySelectorAll('.sidebar-item').forEach(s => { if ((s.getAttribute('onclick')||'').includes("'"+id+"'")) s.classList.add('active'); });
+  if (tab) tab.querySelectorAll('.reveal').forEach(r => { r.classList.remove('in'); requestAnimationFrame(() => setTimeout(() => r.classList.add('in'), 60)); });
+  if (window.innerWidth < 700) { sidebar.classList.remove('open'); overlay.classList.remove('open'); }
+}
+
+// Reveal on scroll
+const obs = new IntersectionObserver(entries => { entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('in'); }); }, { threshold: .08, rootMargin: '0px 0px -20px 0px' });
+document.querySelectorAll('.reveal').forEach(el => obs.observe(el));
+</script>
+<!-- PWA INSTALL BANNER -->
+<div id="pwa-install-banner" style="display:none;position:fixed;bottom:0;left:0;right:0;z-index:99999;padding:16px;background:linear-gradient(135deg,#1A1A1A 0%,#2A2218 100%);box-shadow:0 -4px 24px rgba(0,0,0,.15);animation:pwa-slide-up .4s ease-out">
+  <div style="max-width:480px;margin:0 auto;display:flex;align-items:center;gap:14px">
+    <img src="icon-192.png" alt="DUNE" style="width:52px;height:52px;border-radius:12px;flex-shrink:0">
+    <div style="flex:1;min-width:0">
+      <div style="font-family:Inter,sans-serif;font-size:15px;font-weight:600;color:#fff;margin-bottom:2px">Installer DUNE Invest</div>
+      <div style="font-family:Inter,sans-serif;font-size:12px;color:rgba(255,255,255,.6);line-height:1.3">Acc&eacute;dez &agrave; votre espace investisseur comme une app native</div>
+    </div>
+    <button id="pwa-install-btn" style="flex-shrink:0;padding:9px 20px;border-radius:999px;border:none;background:#B8965A;color:#fff;font-family:Inter,sans-serif;font-size:13px;font-weight:600;cursor:pointer;letter-spacing:.03em">Installer</button>
+    <button id="pwa-dismiss-btn" style="flex-shrink:0;width:28px;height:28px;border-radius:50%;border:none;background:rgba(255,255,255,.1);color:rgba(255,255,255,.5);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;line-height:1">&times;</button>
+  </div>
+</div>
+<style>
+@keyframes pwa-slide-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+</style>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// PWA Install prompt
+let deferredPrompt = null;
+const pwaBanner = document.getElementById('pwa-install-banner');
+const pwaInstallBtn = document.getElementById('pwa-install-btn');
+const pwaDismissBtn = document.getElementById('pwa-dismiss-btn');
+
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const pwaDismissed = localStorage.getItem('pwa-dismiss-invest');
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (!isStandalone && !pwaDismissed) {
+    pwaBanner.style.display = 'block';
+  }
+});
+
+pwaInstallBtn.addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const result = await deferredPrompt.userChoice;
+  if (result.outcome === 'accepted') {
+    pwaBanner.style.display = 'none';
+  }
+  deferredPrompt = null;
+});
+
+pwaDismissBtn.addEventListener('click', () => {
+  pwaBanner.style.display = 'none';
+  localStorage.setItem('pwa-dismiss-invest', Date.now());
+});
+
+// iOS: show manual instructions
+if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && !pwaDismissed) {
+  setTimeout(() => {
+    pwaInstallBtn.textContent = 'Comment faire';
+    pwaInstallBtn.addEventListener('click', () => {
+      pwaInstallBtn.outerHTML = '<div style="font-family:Inter,sans-serif;font-size:11px;color:rgba(255,255,255,.7);line-height:1.5">Appuyez sur <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin:0 2px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg> puis <strong style="color:#fff">Sur l\'&eacute;cran d\'accueil</strong></div>';
+    }, { once: true });
+    pwaBanner.style.display = 'block';
+  }, 2000);
+}
+
+window.addEventListener('appinstalled', () => {
+  pwaBanner.style.display = 'none';
+});
+</script>
+</body>
+</html>

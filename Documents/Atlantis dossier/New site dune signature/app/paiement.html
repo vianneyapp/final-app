@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Paiement securise - DUNE Signature</title>
+<link rel="icon" href="/app/d-logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Lora:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#efe6d8;
+    --bg-deep:#d9ccbb;
+    --paper:#fffdf8;
+    --paper-soft:#f7f0e5;
+    --ink:#18202a;
+    --muted:#66707c;
+    --muted-soft:#98a0a8;
+    --line:rgba(24,32,42,.10);
+    --gold:#bb9452;
+    --gold-deep:#926b2f;
+    --green:#215a47;
+    --navy:#101922;
+    --shadow:0 28px 70px rgba(17,24,39,.14);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:'IBM Plex Sans',sans-serif;
+    color:var(--ink);
+    background:
+      radial-gradient(circle at top left, rgba(187,148,82,.18), transparent 34%),
+      radial-gradient(circle at top right, rgba(16,25,34,.08), transparent 30%),
+      linear-gradient(180deg, #f7f1e8 0%, var(--bg) 46%, var(--bg-deep) 100%);
+  }
+  .page{
+    min-height:100vh;
+    padding:28px 18px 42px;
+  }
+  .card{
+    width:min(1160px,100%);
+    margin:0 auto;
+    background:var(--paper);
+    border:1px solid rgba(255,255,255,.55);
+    border-radius:36px;
+    overflow:hidden;
+    box-shadow:var(--shadow);
+  }
+  .hero{
+    display:grid;
+    grid-template-columns:minmax(0,1.35fr) minmax(300px,.85fr);
+    gap:24px;
+    padding:34px;
+    background:
+      linear-gradient(135deg, rgba(255,255,255,.06), transparent 38%),
+      linear-gradient(135deg, #15202b 0%, #101922 54%, #1b2a36 100%);
+  }
+  .hero-copy{
+    min-width:0;
+  }
+  .hero-topline{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    margin-bottom:24px;
+  }
+  .hero-logo{
+    width:52px;
+    height:52px;
+    display:block;
+    flex-shrink:0;
+  }
+  .hero-kicker{
+    display:inline-flex;
+    align-items:center;
+    min-height:34px;
+    padding:0 14px;
+    border-radius:999px;
+    border:1px solid rgba(255,255,255,.14);
+    color:rgba(255,255,255,.82);
+    font-size:12px;
+    letter-spacing:.22em;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .hero-title{
+    margin:0;
+    max-width:700px;
+    color:#fff;
+    font-family:'Lora',serif;
+    font-size:54px;
+    line-height:1.02;
+    font-weight:600;
+  }
+  .hero-lead{
+    max-width:720px;
+    margin:18px 0 0;
+    color:rgba(255,255,255,.70);
+    font-size:18px;
+    line-height:1.72;
+  }
+  .hero-trust{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    margin-top:24px;
+  }
+  .trust-chip{
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+    padding:10px 14px;
+    border-radius:999px;
+    background:rgba(255,255,255,.08);
+    border:1px solid rgba(255,255,255,.12);
+    color:#fff;
+    font-size:13px;
+    line-height:1;
+    font-weight:600;
+  }
+  .trust-chip::before{
+    content:'';
+    width:8px;
+    height:8px;
+    border-radius:50%;
+    background:var(--gold);
+    box-shadow:0 0 0 4px rgba(187,148,82,.16);
+    flex-shrink:0;
+  }
+  .hero-side{
+    min-width:0;
+    display:flex;
+  }
+  .hero-side-card{
+    width:100%;
+    padding:22px 22px 20px;
+    border-radius:28px;
+    background:linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,.06) 100%);
+    border:1px solid rgba(255,255,255,.12);
+    backdrop-filter:blur(10px);
+    color:#fff;
+  }
+  .hero-side-label{
+    color:rgba(255,255,255,.56);
+    font-size:12px;
+    letter-spacing:.26em;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .hero-side-amount{
+    margin-top:14px;
+    font-family:'Lora',serif;
+    font-size:48px;
+    line-height:.98;
+    font-weight:600;
+  }
+  .hero-side-title{
+    margin-top:12px;
+    color:rgba(255,255,255,.82);
+    font-size:18px;
+    line-height:1.5;
+  }
+  .hero-side-points{
+    display:grid;
+    gap:10px;
+    margin-top:20px;
+  }
+  .hero-side-point{
+    display:flex;
+    align-items:flex-start;
+    gap:10px;
+    color:rgba(255,255,255,.72);
+    font-size:14px;
+    line-height:1.6;
+  }
+  .hero-side-point::before{
+    content:'';
+    width:9px;
+    height:9px;
+    margin-top:7px;
+    border-radius:50%;
+    background:rgba(255,255,255,.88);
+    box-shadow:0 0 0 4px rgba(255,255,255,.08);
+    flex-shrink:0;
+  }
+  .body{
+    padding:36px 34px 30px;
+  }
+  .state{
+    display:none;
+    margin-bottom:22px;
+    padding:15px 18px;
+    border-radius:18px;
+    border:1px solid rgba(33,90,71,.14);
+    background:rgba(33,90,71,.08);
+    color:var(--green);
+    font-size:14px;
+    line-height:1.65;
+  }
+  .state.is-error{
+    border-color:rgba(180,62,46,.15);
+    background:rgba(180,62,46,.08);
+    color:#9b3427;
+  }
+  .intro{
+    margin:0 0 26px;
+    max-width:860px;
+    color:#46505b;
+    font-size:21px;
+    line-height:1.9;
+  }
+  .intro strong{
+    color:var(--ink);
+    font-weight:700;
+  }
+  .summary-grid{
+    display:grid;
+    grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr);
+    gap:18px;
+  }
+  .panel{
+    border:1px solid var(--line);
+    border-radius:28px;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.92) 0%, rgba(247,240,229,.78) 100%);
+    padding:24px;
+  }
+  .panel-visual{
+    padding:18px;
+    background:
+      radial-gradient(circle at top left, rgba(187,148,82,.20), transparent 36%),
+      linear-gradient(180deg, #fbf7ef 0%, #f5eee1 100%);
+  }
+  .visual-frame{
+    position:relative;
+    min-height:100%;
+    border-radius:24px;
+    overflow:hidden;
+    background:linear-gradient(145deg, #d7c2a0 0%, #efe4d1 100%);
+    border:1px solid rgba(24,32,42,.08);
+  }
+  .visual-image{
+    display:block;
+    width:100%;
+    min-height:100%;
+    height:100%;
+    aspect-ratio:4/3;
+    object-fit:cover;
+    object-position:center;
+  }
+  .visual-fallback{
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:28px;
+    color:rgba(16,25,34,.78);
+    font-family:'Lora',serif;
+    font-size:36px;
+    line-height:1.15;
+    text-align:center;
+  }
+  .visual-overlay{
+    position:absolute;
+    inset:auto 18px 18px 18px;
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-end;
+    gap:16px;
+  }
+  .visual-caption{
+    display:inline-flex;
+    align-items:center;
+    min-height:38px;
+    padding:0 14px;
+    border-radius:999px;
+    background:rgba(16,25,34,.70);
+    color:#fff;
+    font-size:12px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    font-weight:700;
+    backdrop-filter:blur(8px);
+  }
+  .visual-lot{
+    display:inline-flex;
+    align-items:center;
+    min-height:38px;
+    padding:0 14px;
+    border-radius:999px;
+    background:rgba(255,255,255,.86);
+    color:var(--ink);
+    font-size:13px;
+    font-weight:700;
+    box-shadow:0 12px 26px rgba(16,25,34,.12);
+  }
+  .pill{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    min-height:36px;
+    padding:0 16px;
+    border-radius:999px;
+    background:rgba(187,148,82,.10);
+    color:var(--gold-deep);
+    font-size:12px;
+    letter-spacing:.20em;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .lot-title{
+    margin:18px 0 22px;
+    color:var(--ink);
+    font-family:'Lora',serif;
+    font-size:38px;
+    line-height:1.12;
+    font-weight:600;
+  }
+  .lot-grid{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:16px;
+  }
+  .meta{
+    padding:14px 16px;
+    border-radius:20px;
+    background:rgba(255,255,255,.72);
+    border:1px solid rgba(24,32,42,.06);
+  }
+  .meta-label{
+    display:block;
+    color:var(--muted-soft);
+    font-size:12px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .meta-value{
+    display:block;
+    margin-top:8px;
+    color:var(--ink);
+    font-size:19px;
+    line-height:1.45;
+    font-weight:600;
+  }
+  .deposit-panel{
+    margin-top:18px;
+    padding:28px 28px 26px;
+    text-align:center;
+    background:
+      radial-gradient(circle at top center, rgba(187,148,82,.20), transparent 40%),
+      linear-gradient(180deg, #fffdfa 0%, #f8f1e6 100%);
+  }
+  .deposit-topline{
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    gap:12px;
+    flex-wrap:wrap;
+  }
+  .deposit-kicker{
+    color:var(--gold-deep);
+    font-size:13px;
+    letter-spacing:.26em;
+    text-transform:uppercase;
+    font-weight:700;
+  }
+  .deposit-trust{
+    display:inline-flex;
+    align-items:center;
+    min-height:30px;
+    padding:0 12px;
+    border-radius:999px;
+    background:rgba(16,25,34,.06);
+    color:var(--navy);
+    font-size:12px;
+    font-weight:600;
+  }
+  .deposit-amount{
+    margin:18px 0 10px;
+    color:var(--ink);
+    font-family:'Lora',serif;
+    font-size:66px;
+    line-height:.95;
+    font-weight:600;
+  }
+  .deposit-note{
+    margin:0;
+    color:var(--muted);
+    font-size:18px;
+    line-height:1.55;
+  }
+  .deposit-note-secondary{
+    margin:10px 0 0;
+    color:var(--muted-soft);
+    font-size:14px;
+    line-height:1.65;
+  }
+  .cta-wrap{
+    margin-top:18px;
+  }
+  .cta{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:100%;
+    min-height:86px;
+    padding:20px 24px;
+    border:none;
+    border-radius:24px;
+    background:linear-gradient(180deg, #1b2a36 0%, #101922 100%);
+    color:#fff;
+    text-decoration:none;
+    font-size:24px;
+    line-height:1.2;
+    font-weight:700;
+    letter-spacing:.01em;
+    box-shadow:0 18px 38px rgba(16,25,34,.16);
+    transition:transform .18s ease, box-shadow .18s ease, opacity .18s ease;
+  }
+  .cta:hover{
+    transform:translateY(-1px);
+    box-shadow:0 22px 42px rgba(16,25,34,.20);
+  }
+  .cta.is-disabled{
+    pointer-events:none;
+    background:#d8d0c5;
+    color:#8b857c;
+    box-shadow:none;
+  }
+  .trust-row{
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:12px;
+    margin-top:14px;
+  }
+  .trust-item{
+    padding:14px 16px;
+    border-radius:18px;
+    background:rgba(255,255,255,.72);
+    border:1px solid rgba(24,32,42,.06);
+    color:var(--ink);
+    font-size:13px;
+    line-height:1.55;
+    font-weight:600;
+  }
+  .trust-item span{
+    display:block;
+    margin-top:4px;
+    color:var(--muted);
+    font-size:12px;
+    font-weight:500;
+  }
+  .secure-note{
+    margin:16px 0 0;
+    text-align:center;
+    color:var(--muted-soft);
+    font-size:14px;
+    line-height:1.65;
+  }
+  .footer{
+    border-top:1px solid var(--line);
+    padding:26px 34px 30px;
+    text-align:center;
+    color:var(--muted);
+    font-size:14px;
+    line-height:1.8;
+    background:rgba(255,255,255,.62);
+  }
+  .footer strong{
+    color:var(--ink);
+    font-weight:600;
+  }
+  @media (max-width: 960px){
+    .hero{
+      grid-template-columns:1fr;
+      padding:28px 28px 24px;
+    }
+    .hero-title{
+      font-size:46px;
+    }
+    .hero-side-amount{
+      font-size:42px;
+    }
+    .body{
+      padding:28px 28px 26px;
+    }
+    .summary-grid{
+      grid-template-columns:1fr;
+    }
+    .lot-title{
+      font-size:34px;
+    }
+    .deposit-amount{
+      font-size:58px;
+    }
+    .trust-row{
+      grid-template-columns:1fr;
+    }
+  }
+  @media (max-width: 640px){
+    .page{
+      padding:0;
+    }
+    .card{
+      width:100%;
+      min-height:100vh;
+      border-radius:0;
+      border-left:none;
+      border-right:none;
+      box-shadow:none;
+    }
+    .hero{
+      padding:24px 18px 18px;
+      gap:18px;
+    }
+    .hero-topline{
+      gap:10px;
+      margin-bottom:18px;
+      flex-wrap:wrap;
+    }
+    .hero-logo{
+      width:46px;
+      height:46px;
+    }
+    .hero-kicker{
+      min-height:32px;
+      padding:0 12px;
+      font-size:11px;
+      letter-spacing:.18em;
+    }
+    .hero-title{
+      font-size:34px;
+    }
+    .hero-lead{
+      font-size:15px;
+      line-height:1.78;
+    }
+    .hero-trust{
+      gap:8px;
+    }
+    .trust-chip{
+      width:100%;
+      justify-content:flex-start;
+      font-size:12px;
+    }
+    .hero-side-card{
+      padding:18px 18px 16px;
+      border-radius:22px;
+    }
+    .hero-side-amount{
+      font-size:36px;
+    }
+    .hero-side-title{
+      font-size:16px;
+    }
+    .body{
+      padding:20px 16px 22px;
+    }
+    .state{
+      margin-bottom:16px;
+      font-size:13px;
+    }
+    .intro{
+      font-size:16px;
+      line-height:1.82;
+      margin-bottom:18px;
+    }
+    .panel{
+      padding:18px 16px;
+      border-radius:22px;
+    }
+    .panel-visual{
+      padding:14px;
+    }
+    .visual-caption,
+    .visual-lot{
+      min-height:34px;
+      padding:0 12px;
+      font-size:11px;
+    }
+    .visual-fallback{
+      font-size:28px;
+    }
+    .lot-title{
+      margin:16px 0 18px;
+      font-size:26px;
+    }
+    .lot-grid{
+      grid-template-columns:1fr;
+      gap:12px;
+    }
+    .meta{
+      padding:12px 14px;
+      border-radius:18px;
+    }
+    .meta-label{
+      font-size:11px;
+    }
+    .meta-value{
+      font-size:17px;
+    }
+    .deposit-panel{
+      margin-top:16px;
+      padding:22px 16px 20px;
+    }
+    .deposit-kicker{
+      font-size:11px;
+      letter-spacing:.18em;
+    }
+    .deposit-amount{
+      font-size:42px;
+      margin-top:14px;
+    }
+    .deposit-note{
+      font-size:15px;
+    }
+    .deposit-note-secondary,
+    .secure-note,
+    .footer{
+      font-size:13px;
+    }
+    .cta{
+      min-height:70px;
+      padding:18px 16px;
+      border-radius:18px;
+      font-size:20px;
+    }
+    .trust-item{
+      padding:12px 14px;
+      border-radius:16px;
+      font-size:12px;
+    }
+    .footer{
+      padding:20px 16px 26px;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <main class="card">
+      <header class="hero">
+        <div class="hero-copy">
+          <div class="hero-topline">
+            <img class="hero-logo" src="/app/d-logo.svg" alt="DUNE Signature">
+            <div class="hero-kicker">Paiement securise</div>
+          </div>
+          <h1 class="hero-title">Finaliser votre pre-reservation Atlantis</h1>
+          <p class="hero-lead">Vous visualisez ici le recapitulatif du lot avant la redirection vers Stripe. Le reglement par carte est traite sur une page separee, en euros uniquement.</p>
+          <div class="hero-trust">
+            <div class="trust-chip">Page DUNE Signature verifiee</div>
+            <div class="trust-chip">Paiement Stripe en EUR</div>
+            <div class="trust-chip">Confirmation equipe sous 24 h</div>
+          </div>
+        </div>
+
+        <aside class="hero-side">
+          <div class="hero-side-card">
+            <div class="hero-side-label">Recapitulatif rapide</div>
+            <div class="hero-side-amount" id="hero-amount-label">1 500 EUR</div>
+            <div class="hero-side-title" id="hero-lot-label">Appartement n 304 - Suite</div>
+            <div class="hero-side-points">
+              <div class="hero-side-point">Le paiement par carte s'effectue sur Stripe apres verification de ce recapitulatif.</div>
+              <div class="hero-side-point">La transaction est disponible uniquement en euros pour garder un montant clair et stable.</div>
+              <div class="hero-side-point">L'acompte reste remboursable sous 7 jours calendaires sur demande ecrite.</div>
+            </div>
+          </div>
+        </aside>
+      </header>
+
+      <section class="body">
+        <div class="state" id="state-message"></div>
+
+        <p class="intro">
+          Bonjour <strong id="buyer-greeting">client</strong>,<br>
+          Voici le recapitulatif de votre pre-reservation. Prenez un instant pour verifier les informations du lot et le montant avant de continuer vers le paiement securise.
+        </p>
+
+        <div class="summary-grid">
+          <section class="panel panel-visual">
+            <div class="visual-frame">
+              <img class="visual-image" id="property-image" src="" alt="" loading="eager" style="display:none">
+              <div class="visual-fallback" id="property-image-fallback">Atlantis by DUNE</div>
+              <div class="visual-overlay">
+                <div class="visual-caption">Visuel du lot</div>
+                <div class="visual-lot" id="visual-lot-label">Lot Atlantis</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <span class="pill">Pre-reservation</span>
+            <h2 class="lot-title" id="property-title">Appartement n 304 - Suite</h2>
+
+            <div class="lot-grid">
+              <div class="meta">
+                <span class="meta-label">Residence</span>
+                <strong class="meta-value" id="residence-label">Atlantis by Dune</strong>
+              </div>
+              <div class="meta">
+                <span class="meta-label">Localisation</span>
+                <strong class="meta-value" id="location-label">Saly, Senegal</strong>
+              </div>
+              <div class="meta">
+                <span class="meta-label">Surface</span>
+                <strong class="meta-value" id="surface-label">75 m²</strong>
+              </div>
+              <div class="meta">
+                <span class="meta-label">Etage</span>
+                <strong class="meta-value" id="floor-label">3eme</strong>
+              </div>
+              <div class="meta">
+                <span class="meta-label">Prix du lot</span>
+                <strong class="meta-value" id="price-label">160 071 EUR</strong>
+              </div>
+              <div class="meta">
+                <span class="meta-label">Parking</span>
+                <strong class="meta-value" id="parking-label">1 place dediee</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel deposit-panel">
+          <div class="deposit-topline">
+            <div class="deposit-kicker">Acompte de pre-reservation</div>
+            <div class="deposit-trust">Paiement en euros uniquement</div>
+          </div>
+          <div class="deposit-amount" id="amount-label">1 500 EUR</div>
+          <p class="deposit-note" id="amount-secondary-label" style="display:none"></p>
+          <p class="deposit-note-secondary">Le reglement Stripe s'effectue en EUR, meme si certains montants de reference peuvent etre affiches a titre indicatif.</p>
+        </section>
+
+        <div class="cta-wrap">
+          <a class="cta is-disabled" id="pay-link" href="#" target="_blank" rel="noopener">Continuer vers le paiement securise</a>
+
+          <div class="trust-row">
+            <div class="trust-item">Stripe Checkout<span>Page carte bancaire separee et hebergee par Stripe</span></div>
+            <div class="trust-item">Montant verrouille<span>Le montant facture est traite uniquement en EUR</span></div>
+            <div class="trust-item">Suivi DUNE Signature<span>Confirmation et suivi par notre equipe apres reception</span></div>
+          </div>
+
+          <p class="secure-note">Une nouvelle page Stripe s'ouvrira pour finaliser le paiement par carte bancaire. Si un doute persiste, contactez votre interlocuteur DUNE Signature avant de payer.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div><strong>DUNE Signature</strong> - Residence Atlantis - Saly, Petite Cote, Senegal</div>
+        <div>L'acompte est remboursable sous 7 jours calendaires sur demande ecrite.</div>
+      </footer>
+    </main>
+  </div>
+
+<script>
+  const ALLOWED_STRIPE_HOSTS = new Set(['buy.stripe.com', 'checkout.stripe.com', 'pay.stripe.com']);
+  const ATLANTIS_STOCK_IMAGES = {
+    studio: 'https://res.cloudinary.com/dlgysdnvr/image/upload/v1774302141/studio_sv2eoz.jpg',
+    suite: 'https://res.cloudinary.com/dlgysdnvr/image/upload/v1774425660/bedroom1_ksuyhn.jpg',
+    signature: 'https://res.cloudinary.com/dlgysdnvr/image/upload/v1775641759/rendering-4k_8_wm9nld.jpg',
+    signatureSea: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1775642054/rendering-4k_9_wfb2bi.jpg'
+  };
+
+  function decodeBase64Url(value) {
+    const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+    const padding = normalized.length % 4 ? '='.repeat(4 - (normalized.length % 4)) : '';
+    const binary = atob(normalized + padding);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  function decodePayload() {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('d');
+    if (!raw) return null;
+    try {
+      return JSON.parse(decodeBase64Url(raw));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function getPaymentReference() {
+    const trimmedPath = window.location.pathname.replace(/\/+$/, '');
+    const pathMatch = trimmedPath.match(/\/paiement\/([^/?#]+)/);
+    if (pathMatch && pathMatch[1]) return decodeURIComponent(pathMatch[1]);
+    const params = new URLSearchParams(window.location.search);
+    return params.get('id') || params.get('ref') || '';
+  }
+
+  async function fetchHostedPayload(reference) {
+    if (!reference) return null;
+    try {
+      const response = await fetch(`/.netlify/functions/get-payment-link?id=${encodeURIComponent(reference)}`, {
+        method: 'GET',
+        headers: { 'Accept': 'application/json' }
+      });
+      const result = await response.json();
+      if (!response.ok) return null;
+      return result.payload || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function isTrustedStripeUrl(value) {
+    try {
+      const parsed = new URL(String(value || ''));
+      return parsed.protocol === 'https:' && ALLOWED_STRIPE_HOSTS.has(parsed.hostname);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function fillText(id, value, fallback) {
+    const node = document.getElementById(id);
+    if (!node) return;
+    node.textContent = value || fallback;
+  }
+
+  function fillOptionalText(id, value) {
+    const node = document.getElementById(id);
+    if (!node) return;
+    const normalized = String(value || '').trim();
+    node.textContent = normalized;
+    node.style.display = normalized ? 'block' : 'none';
+  }
+
+  function showState(message, isError) {
+    const state = document.getElementById('state-message');
+    if (!state) return;
+    if (!message) {
+      state.style.display = 'none';
+      state.textContent = '';
+      state.classList.remove('is-error');
+      return;
+    }
+    state.style.display = 'block';
+    state.textContent = message;
+    state.classList.toggle('is-error', !!isError);
+  }
+
+  function formatInteger(value) {
+    const amount = Number(value || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Math.round(amount));
+  }
+
+  function formatEuroLabel(value) {
+    const amount = Number(value || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    return `${formatInteger(amount)} EUR`;
+  }
+
+  function formatSurfaceLabel(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    return /m/i.test(raw) ? raw : `${raw} m²`;
+  }
+
+  function formatFloorLabel(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (/[a-z]/i.test(raw)) return raw;
+    const num = parseInt(raw, 10);
+    if (!Number.isFinite(num)) return raw;
+    return `${num}eme`;
+  }
+
+  function getGreetingName(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    return raw.split(/\s+/)[0];
+  }
+
+  function normalizeLotKey(value = '') {
+    return String(value || '').replace(/\D/g, '');
+  }
+
+  function buildPropertyTitle(payload) {
+    if (payload.propertyTitle) return payload.propertyTitle;
+    const lot = String(payload.lot || '').trim();
+    const type = String(payload.propertyType || '').trim();
+    if (lot && type) return `Appartement n ${lot} - ${type}`;
+    if (lot) return `Appartement n ${lot}`;
+    return type || 'Pre-reservation Atlantis';
+  }
+
+  function resolvePropertyImage(payload = {}) {
+    const directUrl = String(payload.propertyImageUrl || '').trim();
+    if (directUrl) return directUrl;
+
+    const lot = normalizeLotKey(payload.lot);
+    const type = String(payload.propertyType || '').trim().toLowerCase();
+    if (lot === '305' || lot === '306') return ATLANTIS_STOCK_IMAGES.signatureSea;
+    if (type === 'studio') return ATLANTIS_STOCK_IMAGES.studio;
+    if (type.includes('signature')) return ATLANTIS_STOCK_IMAGES.signature;
+    if (type.includes('suite')) return ATLANTIS_STOCK_IMAGES.suite;
+    return '';
+  }
+
+  function applyPropertyImage(payload) {
+    const image = document.getElementById('property-image');
+    const fallback = document.getElementById('property-image-fallback');
+    if (!image || !fallback) return;
+
+    const imageUrl = resolvePropertyImage(payload);
+    const title = buildPropertyTitle(payload);
+    if (!imageUrl) {
+      image.style.display = 'none';
+      image.removeAttribute('src');
+      fallback.style.display = 'flex';
+      fallback.textContent = title;
+      return;
+    }
+
+    image.alt = title;
+    image.src = imageUrl;
+    image.style.display = 'block';
+    fallback.style.display = 'none';
+    image.onerror = function() {
+      image.style.display = 'none';
+      fallback.style.display = 'flex';
+      fallback.textContent = title;
+    };
+  }
+
+  function buildSecondaryAmountNote(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    return `Repere indicatif : ${raw}`;
+  }
+
+  (async function init() {
+    const params = new URLSearchParams(window.location.search);
+    const payLink = document.getElementById('pay-link');
+    let payload = decodePayload();
+
+    if (params.get('status') === 'success') {
+      showState("Votre paiement a ete finalise ou est en cours de confirmation. Notre equipe reviendra vers vous rapidement avec votre recu.", false);
+    }
+
+    if (!payload) {
+      const reference = getPaymentReference();
+      if (reference) payload = await fetchHostedPayload(reference);
+    }
+
+    if (!payload) {
+      fillText('buyer-greeting', '', 'client');
+      fillText('property-title', '', 'Lien indisponible');
+      fillText('residence-label', '', 'DUNE Signature');
+      fillText('location-label', '', 'Saly, Senegal');
+      fillText('surface-label', '', 'A confirmer');
+      fillText('floor-label', '', 'A confirmer');
+      fillText('price-label', '', 'A confirmer');
+      fillText('parking-label', '', 'A confirmer');
+      fillText('amount-label', '', 'A confirmer');
+      fillText('hero-amount-label', '', 'A confirmer');
+      fillText('hero-lot-label', '', 'Lien indisponible');
+      fillText('visual-lot-label', '', 'Lot Atlantis');
+      fillOptionalText('amount-secondary-label', '');
+      applyPropertyImage({ propertyTitle: 'Atlantis by DUNE' });
+      showState("Ce lien de paiement est incomplet ou invalide. Merci de demander un nouveau lien a DUNE Signature.", true);
+      return;
+    }
+
+    const propertyTitle = buildPropertyTitle(payload);
+    const greetingName = getGreetingName(payload.buyerFirstName || payload.buyerName);
+    const secondaryAmountNote = buildSecondaryAmountNote(payload.amountSecondaryLabel);
+    const lotLabel = normalizeLotKey(payload.lot) ? `Lot ${normalizeLotKey(payload.lot)}` : (payload.lot || 'Lot Atlantis');
+
+    fillText('buyer-greeting', greetingName, 'client');
+    fillText('property-title', propertyTitle, 'Pre-reservation Atlantis');
+    fillText('residence-label', payload.residenceLabel, 'Atlantis by Dune');
+    fillText('location-label', payload.locationLabel, 'Saly, Senegal');
+    fillText('surface-label', formatSurfaceLabel(payload.surfaceLabel), 'A confirmer');
+    fillText('floor-label', formatFloorLabel(payload.floorLabel), 'A confirmer');
+    fillText('price-label', payload.priceLabel || formatEuroLabel(payload.propertyPrice), 'A confirmer');
+    fillText('parking-label', payload.parkingLabel, 'A confirmer');
+    fillText('amount-label', payload.amountLabel, 'A confirmer');
+    fillText('hero-amount-label', payload.amountLabel, 'A confirmer');
+    fillText('hero-lot-label', propertyTitle, 'Pre-reservation Atlantis');
+    fillText('visual-lot-label', lotLabel, 'Lot Atlantis');
+    fillOptionalText('amount-secondary-label', secondaryAmountNote);
+    applyPropertyImage(payload);
+
+    if (isTrustedStripeUrl(payload.stripeUrl)) {
+      payLink.href = payload.stripeUrl;
+      payLink.classList.remove('is-disabled');
+    } else {
+      showState("Le lien Stripe associe a cette page est invalide. Merci de contacter DUNE Signature avant de poursuivre.", true);
+    }
+  })();
+</script>
+</body>
+</html>
