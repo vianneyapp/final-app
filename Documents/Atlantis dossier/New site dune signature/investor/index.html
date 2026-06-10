@@ -418,7 +418,6 @@ async function loadInvestorView(investorData, investorId, photoURL, allPropertie
   const cryptoCard = document.getElementById('crypto-card');
   if (cryptoCard) cryptoCard.style.display = d.cryptoEnabled ? '' : 'none';
 
-  checkSigningReturn();
 }
 
 function buildTimelineItem(name, date, done, badge) {
@@ -434,19 +433,29 @@ function buildTimelineItem(name, date, done, badge) {
   </div>`;
 }
 
-// ─── CONTRATS DOCUSIGN ───
+// ─── CONTRATS INVESTISSEUR ───
 async function loadContracts(investorId) {
   try {
     const snap = await getDocs(collection(db, 'investors', investorId, 'contracts'));
     const card = document.getElementById('contracts-card');
     const list = document.getElementById('contracts-list');
-    if (!card || !list) return;
+    const countEl = document.getElementById('contracts-count');
+    if (!card || !list || !countEl) return;
     if (snap.empty) { card.style.display = 'none'; return; }
     let html = '';
     let pendingCount = 0;
     snap.forEach(d => {
       const c = d.data();
       const isPending = c.status === 'sent';
+      const documentUrl = c.documentUrl || c.url || '';
+      const timestamp = c.signedAt || c.createdAt;
+      const dateLabel = timestamp?.seconds ? new Date(timestamp.seconds * 1000).toLocaleDateString('fr') : '';
+      const statusLabel = isPending
+        ? 'A finaliser hors plateforme'
+        : ((c.status === 'completed' || c.status === 'signed') ? 'Archive' : 'Disponible');
+      const actionHtml = documentUrl
+        ? `<a href="${documentUrl}" target="_blank" rel="noopener" class="btn-sm btn-sm-secondary">Voir</a>`
+        : `<span style="font-size:11px;font-weight:600;color:${isPending ? 'var(--accent)' : 'var(--muted)'}">${isPending ? 'Suivi manuel' : 'Sans fichier'}</span>`;
       if (isPending) pendingCount++;
       html += `<div style="display:flex;align-items:center;gap:.75rem;padding:.85rem 1.2rem;border-bottom:1px solid var(--border)">
         <div class="doc-icon" style="background:${isPending ? 'var(--accent-soft)' : 'rgba(34,197,94,.08)'}">
@@ -454,64 +463,17 @@ async function loadContracts(investorId) {
         </div>
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:500;color:var(--text)">${c.documentName || c.subject || 'Contrat'}</div>
-          <div style="font-size:11px;color:var(--muted)">${isPending ? 'En attente de signature' : 'Signé'} · ${c.createdAt ? new Date(c.createdAt.seconds*1000).toLocaleDateString('fr') : ''}</div>
+          <div style="font-size:11px;color:var(--muted)">${dateLabel ? `${statusLabel} · ${dateLabel}` : statusLabel}</div>
         </div>
-        ${isPending ? `<button class="btn-sm btn-sm-primary" onclick="signContract('${c.envelopeId}','${d.id}')">Signer</button>` : '<span style="font-size:11px;font-weight:600;color:#22c55e">&#10003; Signé</span>'}
+        ${actionHtml}
       </div>`;
     });
     card.style.display = '';
     list.innerHTML = html;
-    document.getElementById('contracts-count').textContent = pendingCount > 0 ? pendingCount + ' en attente' : 'Tous signés';
+    countEl.textContent = pendingCount > 0
+      ? `${pendingCount} a finaliser hors plateforme`
+      : `${snap.size} document${snap.size > 1 ? 's' : ''}`;
   } catch(e) { console.warn('loadContracts:', e); }
-}
-
-window.signContract = async function(envelopeId, contractDocId) {
-  if (!currentInvestorId) return;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const impersonate = params.get('impersonate');
-    let returnUrl = window.location.origin + '?signing=complete&envelope=' + envelopeId + '&contractDoc=' + contractDocId;
-    if (impersonate) returnUrl += '&impersonate=' + impersonate;
-    const res = await fetch('/.netlify/functions/docusign-sign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        envelopeId,
-        investorEmail: currentInvestorEmail,
-        investorName: currentInvestorName,
-        investorId: currentInvestorId,
-        returnUrl
-      })
-    });
-    const result = await res.json();
-    if (!res.ok) throw new Error(result.error || 'Erreur DocuSign');
-    window.location.href = result.signingUrl;
-  } catch(err) {
-    alert('Erreur signature : ' + err.message);
-  }
-};
-
-function checkSigningReturn() {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('signing') !== 'complete') return;
-  const envelopeId = params.get('envelope');
-  const contractDocId = params.get('contractDoc');
-  if (envelopeId && contractDocId && currentInvestorId) {
-    updateDoc(doc(db, 'investors', currentInvestorId, 'contracts', contractDocId), {
-      status: 'completed', signedAt: serverTimestamp()
-    }).then(() => { loadContracts(currentInvestorId); }).catch(e => console.warn('Update contract:', e));
-  }
-  const toast = document.getElementById('pay-toast');
-  const icon = document.getElementById('pay-toast-icon');
-  const text = document.getElementById('pay-toast-text');
-  icon.className = 'pay-toast-icon pay-toast-success';
-  icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>';
-  text.textContent = 'Contrat signé avec succès !';
-  toast.style.display = 'flex';
-  const clean = new URLSearchParams();
-  if (params.get('impersonate')) clean.set('impersonate', params.get('impersonate'));
-  window.history.replaceState({}, '', window.location.pathname + (clean.toString() ? '?' + clean.toString() : ''));
-  setTimeout(() => { toast.style.display = 'none'; }, 5000);
 }
 
 // ─── MES DOCUMENTS ───
@@ -1383,7 +1345,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
         <!-- Contracts to sign -->
         <div class="card reveal" id="contracts-card" style="display:none;margin-bottom:1.1rem">
           <div class="card-header">
-            <div><div class="card-title">Contrats à signer</div><div class="card-subtitle" id="contracts-count"></div></div>
+            <div><div class="card-title">Contrats</div><div class="card-subtitle" id="contracts-count"></div></div>
           </div>
           <div id="contracts-list"></div>
         </div>

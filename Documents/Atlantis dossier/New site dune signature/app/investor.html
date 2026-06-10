@@ -58,6 +58,8 @@ let pendingAuthSignup = false;
 let pendingSignupProfile = null;
 let currentBankTransferState = { status: '', declaredAt: '', requestedLabel: '', requestedAmountDisplay: '' };
 let pendingBankTransferRequest = null;
+let currentProjectOverviewState = null;
+let sharedProjectPhotosPromise = null;
 
 function normalizeEmail(value = '') {
   return String(value || '').trim().toLowerCase();
@@ -1058,6 +1060,69 @@ const INVESTOR_PORTAL_STATIC_DOCUMENTS = [
   },
 ];
 
+const ATLANTIS_PROJECT_OVERVIEW = {
+  title: 'Atlantis · Fiche projet',
+  subtitle: 'Informations générales, prestations, documents et médias liés au programme.',
+  kicker: 'Fiche projet',
+  location: 'Ngaparou · Petite Côte, Sénégal',
+  availability: 'En commercialisation',
+  heroImage: 'https://res.cloudinary.com/dlgysdnvr/image/upload/f_auto,q_auto,w_1600/v1773400919/1772577392101_Exterior_Rendering_03_kesags.png',
+  fromPriceEUR: 75000,
+  description: 'Cette vue regroupe les éléments de référence du programme pour l’investisseur: positionnement du projet, prestations, visuels, typologies et accès utiles.',
+  longDescription: 'Atlantis est un programme résidentiel situé sur la Petite Côte du Sénégal. Cet onglet centralise les informations de lecture du projet afin de faciliter le suivi du lot, la consultation des visuels, l’accès aux documents et les échanges avec l’équipe Dune Signature.',
+  amenities: [
+    { title: 'Piscine', detail: 'Un espace détente au coeur de la résidence.' },
+    { title: 'Rooftop panoramique', detail: 'Vue dégagée pour les moments de vie et de réception.' },
+    { title: 'Salle de sport', detail: 'Équipée pour un usage résident régulier.' },
+    { title: 'Parking sécurisé', detail: 'Accès contrôlé pour résidents et visiteurs.' },
+    { title: 'Ascenseur', detail: 'Circulation fluide entre les niveaux.' },
+    { title: 'Gardiennage 24h/24', detail: 'Sécurité et présence continue sur site.' },
+  ],
+  benefits: [
+    { title: 'Documents centralisés', detail: 'Les plans, pièces partagées et supports utiles restent accessibles depuis le portail.' },
+    { title: 'Lecture du programme', detail: 'Les informations principales du projet sont regroupées dans une seule vue.' },
+    { title: 'Suivi investisseur', detail: 'Le lot, les dates clés et les éléments de contexte restent lisibles dans le temps.' },
+    { title: 'Contact dédié', detail: 'Un interlocuteur Dune reste identifié pour toute demande liée au projet.' },
+  ],
+  typologies: [
+    { title: 'Studio', detail: 'Typologie compacte adaptée à une lecture investissement.' },
+    { title: 'Suite', detail: 'Configuration intermédiaire avec une surface plus généreuse.' },
+    { title: 'Suite Signature', detail: 'Typologie supérieure au sein du programme.' },
+  ],
+  galleryFallback: [
+    { url: 'https://res.cloudinary.com/dlgysdnvr/image/upload/f_auto,q_auto,w_1600/v1773400919/1772577392101_Exterior_Rendering_03_kesags.png', label: 'Vue extérieure' },
+    { url: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1774425712/studio_wautjh.jpg', label: 'Studio témoin' },
+    { url: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1774425747/bedroomenfant_xtvdib.png', label: 'Chambre' },
+    { url: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1775642054/rendering-4k_9_wfb2bi.jpg', label: 'Suite signature' },
+  ],
+};
+
+const DEFAULT_PROJECT_OVERVIEW = {
+  title: 'Projet Dune Signature',
+  subtitle: 'Informations de référence, prestations, médias et documents du programme.',
+  kicker: 'Fiche projet',
+  location: 'DUNE Signature',
+  availability: 'Projet suivi par Dune',
+  heroImage: '',
+  fromPriceEUR: 0,
+  description: 'Cette page rassemble les informations utiles au suivi du programme, de façon simple et structurée.',
+  longDescription: 'L’onglet projet sert de fiche de référence pour l’investisseur. Il permet de retrouver rapidement les éléments clés du programme, les prestations, les visuels disponibles et les accès utiles liés au dossier.',
+  amenities: [
+    { title: 'Lecture projet', detail: 'Une vue synthétique des informations principales du programme.' },
+    { title: 'Documents partagés', detail: 'Les pièces utiles restent accessibles depuis le portail.' },
+    { title: 'Suivi accompagné', detail: 'Votre conseiller Dune reste disponible à chaque étape.' },
+    { title: 'Photos & visuels', detail: 'Les rendus et médias partagés sont regroupés ici.' },
+  ],
+  benefits: [
+    { title: 'Vue centralisée', detail: 'Projet, documents et éléments utiles restent dans un même espace.' },
+    { title: 'Informations structurées', detail: 'Les données clés sont présentées de manière claire et stable.' },
+    { title: 'Accès simplifié', detail: 'Les visuels, supports et liens utiles sont regroupés ici.' },
+    { title: 'Suivi du dossier', detail: 'Le portail accompagne la lecture du projet dans le temps.' },
+  ],
+  typologies: [],
+  galleryFallback: [],
+};
+
 function getBankTransferStatusLabel(status = '') {
   return BANK_TRANSFER_STATUS_LABELS[status] || '';
 }
@@ -1120,6 +1185,351 @@ function buildStaticPortalDocumentItem(doc, compact = false) {
     <div class="doc-info"><div class="doc-name">${escapeHtml(doc.name)}</div><div class="doc-meta">${escapeHtml(meta)}</div></div>
     <div class="doc-dl"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></div>
   </a>`;
+}
+
+function formatProjectCurrency(amount = 0) {
+  if (!amount) return 'Sur demande';
+  const converted = Math.round(amount * (RATES[currentCurrency] || 1));
+  return `${converted.toLocaleString('fr-FR')} ${SYMBOLS[currentCurrency] || '€'}`;
+}
+
+function getProjectOverviewConfig(data = {}) {
+  if (isAtlantisInvestor(data)) return ATLANTIS_PROJECT_OVERVIEW;
+  return {
+    ...DEFAULT_PROJECT_OVERVIEW,
+    title: data.project || DEFAULT_PROJECT_OVERVIEW.title,
+  };
+}
+
+function getProjectOverviewSubtitle(accessType = 'owner') {
+  if (accessType === 'preview') {
+    return 'Consultez le programme, les prestations et les médias associés à ce lot en aperçu.';
+  }
+  if (accessType === 'discovery') {
+    return 'Consultez les informations de référence du programme et les médias partagés par l’équipe.';
+  }
+  return 'Consultez la fiche projet, les prestations, les médias et les accès utiles liés à votre acquisition.';
+}
+
+function getProjectHeroPriceMeta(data = {}, overview = {}, accessType = 'owner') {
+  if ((accessType === 'owner' || accessType === 'preview') && basePrice > 0) {
+    return {
+      label: accessType === 'owner' ? 'Votre lot' : 'Prix du lot',
+      value: formatProjectCurrency(basePrice),
+      note: data.lot ? `${data.lot} · ${data.propertyType || 'Bien'}` : (data.propertyType || 'Bien'),
+    };
+  }
+  if (overview.fromPriceEUR > 0) {
+    return {
+      label: 'À partir de',
+      value: formatProjectCurrency(overview.fromPriceEUR),
+      note: 'Prix indicatif selon la typologie et la disponibilité',
+    };
+  }
+  return {
+    label: 'Projet',
+    value: overview.availability || 'Disponible',
+    note: data.project || 'DUNE Signature',
+  };
+}
+
+function getProjectFactItems(data = {}, overview = {}) {
+  const startDate = getConstructionStartDate(data);
+  const facts = [];
+  if (data.project) facts.push({ label: 'Programme', value: data.project });
+  if (data.propertyType) facts.push({ label: 'Typologie', value: data.propertyType });
+  if (data.surface) facts.push({ label: 'Surface', value: `${data.surface} m²` });
+  if (data.view) facts.push({ label: 'Vue', value: data.view });
+  if (startDate) facts.push({ label: 'Démarrage chantier', value: formatDate(startDate) });
+  if (data.deliveryDate) facts.push({ label: 'Livraison estimée', value: formatDate(data.deliveryDate) });
+  if (!facts.length && overview.location) facts.push({ label: 'Localisation', value: overview.location });
+  return facts.slice(0, 6);
+}
+
+function getProjectLotItems(properties = []) {
+  return getInvestorVisibleEntries(properties)
+    .filter((entry) => hasInvestorLot(entry))
+    .slice(0, 4);
+}
+
+function dedupeGalleryItems(items = []) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const url = String(item?.url || '').trim();
+    if (!url || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+}
+
+async function loadSharedProjectPhotos() {
+  if (!sharedProjectPhotosPromise) {
+    sharedProjectPhotosPromise = (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'project_photos'), orderBy('createdAt', 'desc')));
+        return snap.docs
+          .map((entry, index) => {
+            const payload = entry.data() || {};
+            return {
+              id: entry.id || `project-photo-${index}`,
+              url: payload.url || '',
+              label: payload.fileName || `Photo projet ${index + 1}`,
+            };
+          })
+          .filter((item) => item.url);
+      } catch (error) {
+        console.warn('project overview photos:', error);
+        return [];
+      }
+    })();
+  }
+  return sharedProjectPhotosPromise;
+}
+
+async function getProjectGalleryItems(data = {}, overview = {}, properties = []) {
+  const items = [];
+
+  if (overview.heroImage) {
+    items.push({ url: overview.heroImage, label: 'Vue extérieure' });
+  }
+
+  if (isAtlantisInvestor(data)) {
+    const sharedPhotos = await loadSharedProjectPhotos();
+    items.push(...sharedPhotos);
+  }
+
+  properties.forEach((entry, index) => {
+    const propertyImage = getInvestorPropertyImageSrc(entry);
+    if (propertyImage) {
+      items.push({
+        url: propertyImage,
+        label: entry.property || entry.propertyType || `Lot ${index + 1}`,
+      });
+    }
+  });
+
+  if (data.propertyImage) {
+    items.push({
+      url: data.propertyImage,
+      label: data.property || data.propertyType || 'Votre bien',
+    });
+  }
+
+  if (Array.isArray(overview.galleryFallback)) {
+    items.push(...overview.galleryFallback);
+  }
+
+  return dedupeGalleryItems(items).slice(0, 6);
+}
+
+function buildProjectInventorySection(data = {}, overview = {}, properties = [], accessType = 'owner') {
+  const lotItems = getProjectLotItems(properties);
+  if (lotItems.length) {
+    return `
+      <div class="card reveal">
+        <div class="card-header">
+          <div>
+            <div class="card-title">${lotItems.length > 1 ? 'Vos lots rattachés' : 'Votre lot'}</div>
+            <div class="card-subtitle">Les biens actuellement visibles dans votre espace investisseur.</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="project-inventory-grid">
+            ${lotItems.map((item) => `
+              <div class="project-inventory-card">
+                <span>${escapeHtml(item.lot || 'Lot')}</span>
+                <strong>${escapeHtml(item.propertyType || item.property || 'Bien')}</strong>
+                <small>${escapeHtml(item.surface ? `${item.surface} m²` : (item.view || item.project || 'Projet DUNE'))}</small>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (!overview.typologies?.length) return '';
+
+  return `
+    <div class="card reveal">
+      <div class="card-header">
+        <div>
+          <div class="card-title">${accessType === 'discovery' ? 'Typologies du projet' : 'Lectures du programme'}</div>
+          <div class="card-subtitle">Les grandes familles de produits proposées dans le projet.</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="project-inventory-grid">
+          ${overview.typologies.map((item) => `
+            <div class="project-inventory-card">
+              <span>Typologie</span>
+              <strong>${escapeHtml(item.title)}</strong>
+              <small>${escapeHtml(item.detail)}</small>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function updateProjectOverviewPrice() {
+  if (!currentProjectOverviewState) return;
+  const labelEl = document.getElementById('project-hero-price-label');
+  const valueEl = document.getElementById('project-hero-price-value');
+  const noteEl = document.getElementById('project-hero-price-note');
+  if (!labelEl || !valueEl || !noteEl) return;
+
+  const { data, overview, accessType } = currentProjectOverviewState;
+  const meta = getProjectHeroPriceMeta(data, overview, accessType);
+  labelEl.textContent = meta.label;
+  valueEl.textContent = meta.value;
+  noteEl.textContent = meta.note;
+}
+
+async function renderProjectOverviewTab(data = {}, dedicatedContact = {}, accessType = 'owner', properties = []) {
+  const titleEl = document.getElementById('project-tab-title');
+  const subtitleEl = document.getElementById('project-tab-subtitle');
+  const container = document.getElementById('project-tab-content');
+  if (!titleEl || !subtitleEl || !container) return;
+
+  const overview = getProjectOverviewConfig(data);
+  const galleryItems = await getProjectGalleryItems(data, overview, properties);
+  const heroImage = overview.heroImage || galleryItems[0]?.url || getInvestorPropertyImageSrc(data) || '';
+  const facts = getProjectFactItems(data, overview);
+  const statusLabel = STATUS_LABELS[data.status] || overview.availability || 'Projet';
+  const contactWhatsappHref = dedicatedContact?.whatsapp ? `https://wa.me/${dedicatedContact.whatsapp}` : '';
+  const contactMailHref = dedicatedContact?.email ? `mailto:${dedicatedContact.email}` : '';
+
+  currentProjectOverviewState = { data, overview, accessType };
+  titleEl.textContent = data.project || overview.title;
+  subtitleEl.textContent = getProjectOverviewSubtitle(accessType);
+
+  container.innerHTML = `
+    <section class="project-hero-card reveal">
+      <div class="project-hero-copy">
+        <div class="project-kicker">${escapeHtml(overview.kicker)}</div>
+        <h2 class="project-hero-title">${escapeHtml(overview.title)}</h2>
+        <p class="project-hero-text">${escapeHtml(overview.description)}</p>
+        <div class="project-chip-row">
+          <span class="project-chip">${escapeHtml(overview.location)}</span>
+          <span class="project-chip">${escapeHtml(statusLabel)}</span>
+          ${data.propertyType ? `<span class="project-chip">${escapeHtml(data.propertyType)}</span>` : ''}
+        </div>
+        <div class="project-hero-actions">
+          ${data.floorPlanURL ? `<a href="${escapeHtml(data.floorPlanURL)}" target="_blank" rel="noopener" class="btn-sm btn-sm-primary">Voir le plan</a>` : ''}
+          <a href="#" class="btn-sm btn-sm-secondary" onclick="showTab('documents');return false">Voir les documents</a>
+        </div>
+      </div>
+      <div class="project-hero-media">
+        ${heroImage ? `<img src="${escapeHtml(heroImage)}" alt="${escapeHtml(overview.title)}" loading="lazy">` : ''}
+        <div class="project-price-card">
+          <span id="project-hero-price-label">Projet</span>
+          <strong id="project-hero-price-value">—</strong>
+          <small id="project-hero-price-note">${escapeHtml(data.project || overview.location)}</small>
+        </div>
+      </div>
+    </section>
+
+    <div class="project-grid-two">
+      <section class="card reveal">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Informations principales</div>
+            <div class="card-subtitle">${escapeHtml(overview.subtitle)}</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <p class="project-body-copy">${escapeHtml(overview.longDescription)}</p>
+          <div class="project-facts-grid">
+            ${facts.map((item) => `
+              <div class="project-fact">
+                <span>${escapeHtml(item.label)}</span>
+                <strong>${escapeHtml(item.value)}</strong>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </section>
+
+      <section class="card reveal">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Accès investisseur</div>
+            <div class="card-subtitle">Les éléments de service et de consultation disponibles depuis le portail.</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="project-benefits-grid">
+            ${overview.benefits.map((item) => `
+              <div class="project-benefit-card">
+                <strong>${escapeHtml(item.title)}</strong>
+                <p>${escapeHtml(item.detail)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card reveal">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Prestations</div>
+          <div class="card-subtitle">Les principaux équipements et éléments d’usage associés au programme.</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="project-amenities-grid">
+          ${overview.amenities.map((item) => `
+            <div class="project-amenity-card">
+              <div class="project-amenity-icon"></div>
+              <strong>${escapeHtml(item.title)}</strong>
+              <p>${escapeHtml(item.detail)}</p>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </section>
+
+    ${buildProjectInventorySection(data, overview, properties, accessType)}
+
+    <section class="card reveal">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Photos du projet</div>
+          <div class="card-subtitle">${galleryItems.length ? `${galleryItems.length} visuel${galleryItems.length > 1 ? 's' : ''} disponible${galleryItems.length > 1 ? 's' : ''}` : 'Les médias du projet seront affichés ici.'}</div>
+        </div>
+      </div>
+      <div class="card-body">
+        ${galleryItems.length ? `
+          <div class="project-gallery-grid">
+            ${galleryItems.map((item) => `
+              <a class="project-gallery-card" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">
+                <img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.label || overview.title)}" loading="lazy">
+                <span>${escapeHtml(item.label || 'Photo projet')}</span>
+              </a>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="project-empty-state">Les photos du projet apparaîtront ici dès qu’elles seront partagées par l’équipe Dune.</div>
+        `}
+      </div>
+    </section>
+
+    <section class="project-contact-card reveal">
+      <div>
+        <div class="project-contact-title">Contact projet</div>
+        <div class="project-contact-text">Pour toute question liée au programme, au lot ou aux documents associés, vous pouvez contacter votre interlocuteur dédié.</div>
+      </div>
+      <div class="project-contact-actions">
+        ${contactWhatsappHref ? `<a href="${contactWhatsappHref}" target="_blank" rel="noopener" class="contact-btn contact-btn-wa">WhatsApp</a>` : ''}
+        ${contactMailHref ? `<a href="${contactMailHref}" class="contact-btn contact-btn-mail">Email</a>` : ''}
+      </div>
+    </section>
+  `;
+
+  updateProjectOverviewPrice();
 }
 
 // Project templates (same as admin)
@@ -1574,6 +1984,7 @@ updatePriceDisplay = function() {
     el.textContent = `${converted.toLocaleString('fr-FR')} ${SYMBOLS[currentCurrency]}`;
   });
   renderDashboardPreviewYieldSummary(currentPreviewYieldProperty);
+  updateProjectOverviewPrice();
 };
 
 // Load investor view
@@ -1843,6 +2254,7 @@ async function loadInvestorView(investorData, investorId, photoURL, allPropertie
       : 'Vos avantages';
     passBenefitsList.innerHTML = benefits.map((item) => `<div class="pass-perk">${escapeHtml(item)}</div>`).join('');
   }
+  await renderProjectOverviewTab(d, dedicatedContact, accessType, props);
   const yieldLink = document.getElementById('sidebar-rendement-link');
   const yieldBadge = document.getElementById('sidebar-rendement-badge');
   const paymentLink = document.getElementById('sidebar-payment-link');
@@ -1923,7 +2335,6 @@ async function loadInvestorView(investorData, investorId, photoURL, allPropertie
     clearIdentityReturnParam();
   }
 
-  checkSigningReturn();
 }
 
 function buildTimelineItem(name, date, done, badge) {
@@ -1939,19 +2350,29 @@ function buildTimelineItem(name, date, done, badge) {
   </div>`;
 }
 
-// ─── CONTRATS DOCUSIGN ───
+// ─── CONTRATS INVESTISSEUR ───
 async function loadContracts(investorId) {
   try {
     const snap = await getDocs(collection(db, 'investors', investorId, 'contracts'));
     const card = document.getElementById('contracts-card');
     const list = document.getElementById('contracts-list');
-    if (!card || !list) return;
+    const countEl = document.getElementById('contracts-count');
+    if (!card || !list || !countEl) return;
     if (snap.empty) { card.style.display = 'none'; return; }
     let html = '';
     let pendingCount = 0;
     snap.forEach(d => {
       const c = d.data();
       const isPending = c.status === 'sent';
+      const documentUrl = c.documentUrl || c.url || '';
+      const timestamp = c.signedAt || c.createdAt;
+      const dateLabel = timestamp?.seconds ? new Date(timestamp.seconds * 1000).toLocaleDateString('fr') : '';
+      const statusLabel = isPending
+        ? 'A finaliser hors plateforme'
+        : ((c.status === 'completed' || c.status === 'signed') ? 'Archive' : 'Disponible');
+      const actionHtml = documentUrl
+        ? `<a href="${documentUrl}" target="_blank" rel="noopener" class="btn-sm btn-sm-secondary">Voir</a>`
+        : `<span style="font-size:11px;font-weight:600;color:${isPending ? 'var(--accent)' : 'var(--muted)'}">${isPending ? 'Suivi manuel' : 'Sans fichier'}</span>`;
       if (isPending) pendingCount++;
       html += `<div style="display:flex;align-items:center;gap:.75rem;padding:.85rem 1.2rem;border-bottom:1px solid var(--border)">
         <div class="doc-icon" style="background:${isPending ? 'var(--accent-soft)' : 'rgba(34,197,94,.08)'}">
@@ -1959,64 +2380,17 @@ async function loadContracts(investorId) {
         </div>
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:500;color:var(--text)">${c.documentName || c.subject || 'Contrat'}</div>
-          <div style="font-size:11px;color:var(--muted)">${isPending ? 'En attente de signature' : 'Signé'} · ${c.createdAt ? new Date(c.createdAt.seconds*1000).toLocaleDateString('fr') : ''}</div>
+          <div style="font-size:11px;color:var(--muted)">${dateLabel ? `${statusLabel} · ${dateLabel}` : statusLabel}</div>
         </div>
-        ${isPending ? `<button class="btn-sm btn-sm-primary" onclick="signContract('${c.envelopeId}','${d.id}')">Signer</button>` : '<span style="font-size:11px;font-weight:600;color:#22c55e">&#10003; Signé</span>'}
+        ${actionHtml}
       </div>`;
     });
     card.style.display = '';
     list.innerHTML = html;
-    document.getElementById('contracts-count').textContent = pendingCount > 0 ? pendingCount + ' en attente' : 'Tous signés';
+    countEl.textContent = pendingCount > 0
+      ? `${pendingCount} a finaliser hors plateforme`
+      : `${snap.size} document${snap.size > 1 ? 's' : ''}`;
   } catch(e) { console.warn('loadContracts:', e); }
-}
-
-window.signContract = async function(envelopeId, contractDocId) {
-  if (!currentInvestorId) return;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const impersonate = params.get('impersonate');
-    let returnUrl = window.location.origin + '?signing=complete&envelope=' + envelopeId + '&contractDoc=' + contractDocId;
-    if (impersonate) returnUrl += '&impersonate=' + impersonate;
-    const res = await fetch('/.netlify/functions/docusign-sign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        envelopeId,
-        investorEmail: currentInvestorEmail,
-        investorName: currentInvestorName,
-        investorId: currentInvestorId,
-        returnUrl
-      })
-    });
-    const result = await res.json();
-    if (!res.ok) throw new Error(result.error || 'Erreur DocuSign');
-    window.location.href = result.signingUrl;
-  } catch(err) {
-    alert('Erreur signature : ' + err.message);
-  }
-};
-
-function checkSigningReturn() {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('signing') !== 'complete') return;
-  const envelopeId = params.get('envelope');
-  const contractDocId = params.get('contractDoc');
-  if (envelopeId && contractDocId && currentInvestorId) {
-    updateDoc(doc(db, 'investors', currentInvestorId, 'contracts', contractDocId), {
-      status: 'completed', signedAt: serverTimestamp()
-    }).then(() => { loadContracts(currentInvestorId); }).catch(e => console.warn('Update contract:', e));
-  }
-  const toast = document.getElementById('pay-toast');
-  const icon = document.getElementById('pay-toast-icon');
-  const text = document.getElementById('pay-toast-text');
-  icon.className = 'pay-toast-icon pay-toast-success';
-  icon.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="9 12 12 15 16 10"/></svg>';
-  text.textContent = 'Contrat signé avec succès !';
-  toast.style.display = 'flex';
-  const clean = new URLSearchParams();
-  if (params.get('impersonate')) clean.set('impersonate', params.get('impersonate'));
-  window.history.replaceState({}, '', window.location.pathname + (clean.toString() ? '?' + clean.toString() : ''));
-  setTimeout(() => { toast.style.display = 'none'; }, 5000);
 }
 
 // ─── MES DOCUMENTS ───
@@ -3122,6 +3496,53 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
 .pass-perk{display:flex;align-items:center;gap:.6rem;font-size:13px;font-weight:300;color:var(--text-secondary);line-height:1.4}
 .pass-perk::before{content:'';width:4px;height:4px;border-radius:50%;background:var(--accent);flex-shrink:0}
 
+/* PROJECT TAB */
+.project-hero-card{display:grid;grid-template-columns:1.05fr .95fr;gap:1.1rem;padding:1.15rem;border:1px solid var(--border);border-radius:20px;background:var(--surface);margin-bottom:1.1rem}
+.project-hero-copy{display:flex;flex-direction:column;justify-content:center;gap:.8rem}
+.project-kicker{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.project-hero-title{font-family:var(--serif);font-size:30px;font-weight:400;line-height:1.08;color:var(--text)}
+.project-hero-text{font-size:13px;line-height:1.75;color:var(--text-secondary);max-width:58ch}
+.project-chip-row{display:flex;gap:.45rem;flex-wrap:wrap}
+.project-chip{display:inline-flex;align-items:center;padding:.42rem .75rem;border-radius:999px;border:1px solid var(--border);background:rgba(0,0,0,.02);font-size:11px;font-weight:500;color:var(--text-secondary)}
+.project-hero-actions{display:flex;gap:.6rem;flex-wrap:wrap}
+.project-hero-media{position:relative;overflow:hidden;border-radius:18px;min-height:280px;background:rgba(0,0,0,.04);border:1px solid var(--border)}
+.project-hero-media img{width:100%;height:100%;object-fit:cover;display:block}
+.project-price-card{position:absolute;left:1rem;right:1rem;bottom:1rem;padding:1rem 1.05rem;border-radius:16px;background:rgba(255,255,255,.96);border:1px solid var(--border);box-shadow:0 8px 22px rgba(15,23,42,.08)}
+.project-price-card span{display:block;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:.3rem}
+.project-price-card strong{display:block;font-family:var(--serif);font-size:28px;line-height:1;color:var(--text)}
+.project-price-card small{display:block;margin-top:.35rem;font-size:11px;color:var(--text-secondary);line-height:1.5}
+.project-grid-two{display:grid;grid-template-columns:1fr 1fr;gap:1.1rem;margin-bottom:1.1rem}
+.project-body-copy{font-size:13px;color:var(--text-secondary);line-height:1.8}
+.project-facts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin-top:1rem}
+.project-fact{padding:.9rem .95rem;border-radius:16px;border:1px solid var(--border);background:rgba(0,0,0,.015)}
+.project-fact span{display:block;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:.35rem}
+.project-fact strong{display:block;font-size:14px;color:var(--text);line-height:1.45}
+.project-benefits-grid{display:grid;gap:.75rem}
+.project-benefit-card{padding:1rem 1.05rem;border-radius:16px;background:var(--surface);border:1px solid var(--border)}
+.project-benefit-card strong{display:block;font-size:14px;color:var(--text);margin-bottom:.35rem}
+.project-benefit-card p{font-size:12px;color:var(--text-secondary);line-height:1.7}
+.project-amenities-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+.project-amenity-card{padding:1rem;border-radius:18px;border:1px solid var(--border);background:var(--surface)}
+.project-amenity-icon{width:38px;height:38px;border-radius:12px;background:rgba(0,0,0,.04);border:1px solid var(--border);margin-bottom:.8rem;position:relative}
+.project-amenity-icon::after{content:'';position:absolute;inset:11px;border-radius:50%;background:var(--text)}
+.project-amenity-card strong{display:block;font-size:13px;color:var(--text);margin-bottom:.28rem}
+.project-amenity-card p{font-size:12px;color:var(--text-secondary);line-height:1.65}
+.project-inventory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem}
+.project-inventory-card{padding:1rem 1.05rem;border-radius:16px;background:rgba(0,0,0,.02);border:1px solid var(--border)}
+.project-inventory-card span{display:block;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:.3rem}
+.project-inventory-card strong{display:block;font-size:14px;color:var(--text)}
+.project-inventory-card small{display:block;font-size:12px;color:var(--text-secondary);line-height:1.6;margin-top:.35rem}
+.project-gallery-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+.project-gallery-card{display:block;position:relative;overflow:hidden;border-radius:18px;aspect-ratio:16/11;background:rgba(0,0,0,.04);text-decoration:none;color:#fff}
+.project-gallery-card img{width:100%;height:100%;object-fit:cover;display:block;transition:opacity .2s ease}
+.project-gallery-card span{position:absolute;left:.8rem;right:.8rem;bottom:.8rem;padding:.5rem .7rem;border-radius:12px;background:rgba(17,24,39,.58);font-size:11px;font-weight:500;line-height:1.4}
+.project-gallery-card:hover img{opacity:.9}
+.project-empty-state{padding:1.2rem;border-radius:16px;background:rgba(0,0,0,.02);border:1px dashed var(--border);font-size:12px;color:var(--muted);text-align:center}
+.project-contact-card{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.1rem 1.15rem;border-radius:20px;border:1px solid var(--border);background:var(--surface)}
+.project-contact-title{font-size:16px;font-weight:600;color:var(--text)}
+.project-contact-text{font-size:12px;color:var(--text-secondary);line-height:1.7;margin-top:.25rem;max-width:62ch}
+.project-contact-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+
 /* PREVIEW YIELD */
 .yield-preview-shell{display:grid;gap:1rem}
 .yield-preview-hero{padding:1.1rem 1.2rem;border-radius:var(--radius);border:1px solid rgba(184,150,90,.16);background:linear-gradient(135deg,rgba(184,150,90,.12),rgba(255,255,255,.96));display:grid;gap:.65rem}
@@ -3324,6 +3745,10 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
 /* RESPONSIVE */
 @media(max-width:900px){
   .content-grid{grid-template-columns:1fr}
+  .project-hero-card{grid-template-columns:1fr}
+  .project-grid-two{grid-template-columns:1fr}
+  .project-amenities-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .project-gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .yield-preview-grid{grid-template-columns:1fr}
   .dashboard-yield-grid{grid-template-columns:1fr}
   .pay-transfer-grid{grid-template-columns:1fr}
@@ -3357,6 +3782,14 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
   .account-photo-button{align-items:flex-start}
   .currency-bar{flex-wrap:wrap;gap:.25rem}
   .page-title{font-size:22px}
+  .project-hero-title{font-size:28px}
+  .project-hero-media{min-height:220px}
+  .project-facts-grid{grid-template-columns:1fr}
+  .project-amenities-grid{grid-template-columns:1fr}
+  .project-gallery-grid{grid-template-columns:1fr}
+  .project-contact-card{flex-direction:column;align-items:flex-start}
+  .project-contact-actions{width:100%}
+  .project-contact-actions .contact-btn{flex:1;justify-content:center}
   .topbar{padding:0 .75rem}
   .timeline{padding-left:20px}
   .tl-dot-wrap{margin-left:-20px}
@@ -3517,6 +3950,10 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         Dashboard
       </a>
+      <a class="sidebar-item" href="#" onclick="showTab('projet',this);return false">
+        <svg viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/></svg>
+        Projet
+      </a>
       <a class="sidebar-item" href="#" onclick="showTab('documents',this);return false">
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
         Documents
@@ -3604,7 +4041,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
         <!-- Contracts to sign -->
         <div class="card reveal" id="contracts-card" style="display:none;margin-bottom:1.1rem">
           <div class="card-header">
-            <div><div class="card-title">Contrats à signer</div><div class="card-subtitle" id="contracts-count"></div></div>
+            <div><div class="card-title">Contrats</div><div class="card-subtitle" id="contracts-count"></div></div>
           </div>
           <div id="contracts-list"></div>
         </div>
@@ -3725,6 +4162,16 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- PROJET -->
+      <div id="tab-projet" class="tab-content" style="display:none">
+        <div class="page-header reveal">
+          <div class="page-title-label">Projet</div>
+          <h1 class="page-title" id="project-tab-title">Le projet</h1>
+          <div class="page-subtitle" id="project-tab-subtitle">Visualisez le projet, ses avantages, ses équipements et ses photos au même endroit.</div>
+        </div>
+        <div id="project-tab-content"></div>
       </div>
 
       <!-- DOCUMENTS -->

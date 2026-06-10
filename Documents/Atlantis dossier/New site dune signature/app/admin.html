@@ -238,7 +238,6 @@ const ATLANTIS_STOCK_IMAGES = {
   signatureSea: 'https://res.cloudinary.com/dlgysdnvr/image/upload/q_auto/f_auto/v1775642054/rendering-4k_9_wfb2bi.jpg'
 };
 
-const DEFAULT_CONTRACT_SUBJECT = 'Contrat de reservation — Projet Atlantis';
 const DEFAULT_CONTRACT_MANAGEMENT_RATE = 30;
 const DEFAULT_CONTRACT_ID_TYPE = "Carte Nationale d'Identite";
 const PRE_RES_DEFAULT_DEPOSIT_XOF = 1000000;
@@ -3739,7 +3738,7 @@ window.clearDenied = async function() {
   await loadDenied();
 };
 
-// ─── CONTRATS DOCUSIGN ────────────────────────────────────────
+// ─── CONTRATS ET ARCHIVAGE ────────────────────────────────────
 let currentContractInvestorId = null;
 let currentContractSourceMode = 'manual';
 let currentPreReservationInvestorId = null;
@@ -3933,10 +3932,10 @@ function updateContractLinkNote() {
     return;
   }
   if (currentContractSourceMode === 'investor') {
-    note.textContent = "Choisissez un investisseur pour pre-remplir le contrat et rattacher l'enveloppe a son espace.";
+    note.textContent = "Choisissez un investisseur pour pre-remplir le contrat et archiver le PDF dans son espace.";
     return;
   }
-  note.textContent = "Mode manuel : l'envoi DocuSign fonctionne sans dossier lie. Le contrat ne sera rattache a l'espace investisseur que si vous choisissez un investisseur.";
+  note.textContent = "Mode manuel : le contrat peut etre prepare sans dossier lie. Il ne sera archive dans l'espace investisseur que si vous choisissez un investisseur.";
 }
 
 function fillContractIdentityForm(values = {}) {
@@ -4027,7 +4026,6 @@ function resetPreparedContractForm() {
   document.getElementById('contract-management-rate').value = DEFAULT_CONTRACT_MANAGEMENT_RATE;
   document.getElementById('contract-id-type').value = DEFAULT_CONTRACT_ID_TYPE;
   document.getElementById('contract-signature-date').value = getLocalDateInputValue();
-  document.getElementById('contract-subject').value = DEFAULT_CONTRACT_SUBJECT;
   document.getElementById('contract-reference').value = '';
   document.getElementById('contract-property-type').value = '';
   document.getElementById('contract-level').value = '';
@@ -4389,91 +4387,6 @@ window.signAndArchiveContract = async function() {
 
   btn.disabled = false;
   btn.textContent = 'Archiver le PDF';
-};
-
-window.submitPreparedContract = async function() {
-  const payload = getPreparedContractPayload();
-  if (!payload) return;
-
-  const btn = document.getElementById('contract-submit-btn');
-  const investorId = currentContractSourceMode === 'investor'
-    ? (document.getElementById('contract-investor-select').value || currentContractInvestorId || '')
-    : '';
-  const subject = document.getElementById('contract-subject').value.trim() || DEFAULT_CONTRACT_SUBJECT;
-  const lotCode = payload.lotCode || normalizeLotKey(payload.reference) || 'lot';
-  const safeBuyerName = String(payload.buyerName || 'investisseur')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase();
-  const html = buildReservationContractHtml(payload);
-  const base64 = btoa(unescape(encodeURIComponent(html)));
-
-  btn.disabled = true;
-  btn.textContent = 'Preparation DocuSign...';
-  setContractStatus('', '');
-
-  try {
-    const res = await fetch('/.netlify/functions/docusign-create', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        investorEmail: payload.buyerEmail,
-        investorName: payload.buyerName,
-        coBuyerEmail: payload.coBuyerEmail || '',
-        coBuyerName: payload.coBuyerName || '',
-        investorId: investorId || payload.buyerEmail,
-        documentBase64: base64,
-        documentName: `contrat-reservation-atlantis-${lotCode}-${safeBuyerName || 'client'}`,
-        subject,
-        returnUrl: `${window.location.origin}/admin.html?docusign=done`
-      })
-    });
-
-    const result = await res.json();
-    if (!res.ok) throw new Error(result.error || 'Erreur DocuSign');
-
-    if (investorId) {
-      await addDoc(collection(db, 'investors', investorId, 'contracts'), {
-        envelopeId: result.envelopeId,
-        subject,
-        documentName: `Contrat de reservation — Lot ${lotCode}`,
-        status: 'sent',
-        investorEmail: payload.buyerEmail,
-        investorName: payload.buyerName,
-        coBuyerName: payload.coBuyerName || '',
-        coBuyerEmail: payload.coBuyerEmail || '',
-        contractType: 'reservation_final_atlantis',
-        lot: payload.reference,
-        priceEUR: payload.totalEUR,
-        priceXOF: payload.totalXOF,
-        managementRate: payload.managementRate,
-        createdAt: serverTimestamp()
-      });
-      await updateDoc(doc(db, 'investors', investorId), {
-        coBuyerName: payload.coBuyerName || '',
-        coBuyerEmail: payload.coBuyerEmail || '',
-        coBuyerPhone: payload.coBuyerPhone || '',
-        coBuyerAddress: payload.coBuyerAddress || '',
-        coBuyerNationality: payload.coBuyerNationality || '',
-        coBuyerBirthDate: payload.coBuyerBirthDate || '',
-        coBuyerBirthPlace: payload.coBuyerBirthPlace || '',
-        coBuyerIdType: payload.coBuyerIdType || '',
-        coBuyerIdNumber: payload.coBuyerIdNumber || '',
-        updatedAt: serverTimestamp()
-      });
-      await loadAdminContracts();
-    }
-
-    setContractStatus('Contrat prepare. Ouverture de DocuSign...', 'success');
-    if (result.senderViewUrl) window.open(result.senderViewUrl, '_blank');
-  } catch (err) {
-    setContractStatus('Erreur : ' + err.message, 'error');
-  }
-
-  btn.disabled = false;
-  btn.textContent = 'Envoyer vers DocuSign';
 };
 
 // ─── PRE-RESERVATION DIGITALE ────────────────────────────────
@@ -5488,6 +5401,10 @@ function getAdminLeadDisplayName(lead = {}) {
   return String(lead.name || [lead.prenom, lead.nom].filter(Boolean).join(' ').trim() || lead.email || 'Lead sans nom').trim();
 }
 
+function getAdminLeadAssigneeEmail(lead = {}) {
+  return normalizeEmail(lead.assignedTo || lead.commercialEmail || '');
+}
+
 function getAdminLeadKey(lead = {}) {
   return lead._key || `${lead._dbKey || 'investor'}:${lead._collection || 'leads'}:${getAdminLeadDocId(lead)}`;
 }
@@ -5510,7 +5427,8 @@ function focusTeamLeadSearchInput(start = null, end = null) {
 }
 
 function getAdminAssignedLeadsForMember(member = {}) {
-  return adminLeads.filter((lead) => normalizeEmail(lead.commercialEmail) === normalizeEmail(member.email));
+  const memberEmail = normalizeEmail(member.email);
+  return adminLeads.filter((lead) => getAdminLeadAssigneeEmail(lead) === memberEmail);
 }
 
 function getFilteredAdminLeads(searchValue = '') {
@@ -5560,7 +5478,7 @@ function buildAdminLeadSearchMarkup(member = {}) {
     return '<div class="empty-state">Aucun lead ne correspond à cette recherche.</div>';
   }
   return filteredLeads.map((lead) => {
-    const ownerEmail = normalizeEmail(lead.commercialEmail);
+    const ownerEmail = getAdminLeadAssigneeEmail(lead);
     const assignedToActive = ownerEmail === normalizeEmail(member.email);
     const ownerLabel = assignedToActive
       ? `${member.displayName || member.email}`
@@ -5685,7 +5603,7 @@ function renderTeamTab() {
 
   const activeMember = ensureActiveTeamMember();
   list.innerHTML = teamMembers.map((member) => {
-    const assignedCount = adminLeads.filter((lead) => normalizeEmail(lead.commercialEmail) === normalizeEmail(member.email)).length;
+    const assignedCount = adminLeads.filter((lead) => getAdminLeadAssigneeEmail(lead) === normalizeEmail(member.email)).length;
     const active = member.id === activeMember?.id;
     return `
       <button type="button" class="team-member-card${active ? ' active' : ''}" onclick="selectTeamMember('${member.id}')">
@@ -5850,7 +5768,37 @@ window.showCreateCoordinator = function(preset = {}) {
 window.createMarieCoordinator = async function() {
   const existing = commerciaux.find((member) => normalizeEmail(member.email) === 'marie@dunesignature.com');
   if (existing) {
+    const repaired = {
+      ...existing,
+      displayName: existing.displayName || 'Marie',
+      email: 'marie@dunesignature.com',
+      role: existing.role || 'Coordinatrice',
+      roleType: 'coordinator',
+      isTeamMember: true,
+      allowedTabs: [...TEAM_ALLOWED_TABS],
+      commissionRate: 0,
+      iban: '',
+      bankName: '',
+      signatureEmail: normalizeEmail(existing.signatureEmail || existing.email || 'marie@dunesignature.com'),
+      updatedAt: serverTimestamp()
+    };
+    await updateDoc(doc(db, 'commercials', existing.id), {
+      displayName: repaired.displayName,
+      email: repaired.email,
+      role: repaired.role,
+      roleType: repaired.roleType,
+      isTeamMember: repaired.isTeamMember,
+      allowedTabs: repaired.allowedTabs,
+      commissionRate: repaired.commissionRate,
+      iban: repaired.iban,
+      bankName: repaired.bankName,
+      signatureEmail: repaired.signatureEmail,
+      updatedAt: repaired.updatedAt
+    });
+    await syncCommercialAccessProfile(db, { id: existing.id, ...repaired });
+    Object.assign(existing, repaired);
     activeTeamMemberId = existing.id;
+    await loadAccessProfiles();
     renderTeamTab();
     window.showAdminTab('team', getAdminTabLink('team'));
     return;
@@ -6043,8 +5991,10 @@ window.assignLeadToTeamMember = async function(leadKey, memberId) {
   const lead = adminLeads.find((item) => getAdminLeadKey(item) === leadKey);
   if (!member) return;
   if (!lead) return;
+  const memberEmail = normalizeEmail(member.email || '');
   await persistAdminLeadChanges(lead, {
-    commercialEmail: member.email || '',
+    assignedTo: memberEmail || null,
+    commercialEmail: memberEmail,
     commercialName: member.displayName || ''
   });
   renderTeamTab();
@@ -6054,6 +6004,7 @@ window.clearLeadAssignment = async function(leadKey) {
   const lead = adminLeads.find((item) => getAdminLeadKey(item) === leadKey);
   if (!lead) return;
   await persistAdminLeadChanges(lead, {
+    assignedTo: null,
     commercialEmail: '',
     commercialName: ''
   });
@@ -6168,6 +6119,18 @@ function compareStockProperties(a, b) {
 }
 function getStockPriceValue(p) {
   return getPropertyPricing(p).activePrice || (parseInt(p?.price || 0, 10) || 0);
+}
+function getPreSaleDiscountPct(p) {
+  const pct = parseInt(p?.preSaleDiscountPct || p?.preSaleDiscount || 0, 10);
+  if (!Number.isFinite(pct)) return 0;
+  return Math.max(0, Math.min(95, pct));
+}
+function getPreSalePriceEUR(p) {
+  const pricing = getPropertyPricing(p);
+  const basePrice = pricing.listPrice || pricing.activePrice || parseMoneyValue(p?.price);
+  const discountPct = getPreSaleDiscountPct(p);
+  if (!basePrice || !discountPct) return basePrice || 0;
+  return Math.round(basePrice * (100 - discountPct) / 100);
 }
 function getStockViewOptions(items) {
   return [...new Set(items.map(item => String(item?.view || '').trim()).filter(Boolean))]
@@ -6417,6 +6380,9 @@ function renderStockCard(p) {
   const displayName = getNormalizedPropertyName(p);
   const propertyTypeLabel = getNormalizedPropertyType(p);
   const isSold = p.status === 'sold';
+  const isPreSale = p.preSaleEnabled === true;
+  const preSaleDiscountPct = getPreSaleDiscountPct(p);
+  const preSalePrice = getPreSalePriceEUR(p);
   const statusLabels = { available: 'Disponible', reserved: 'Réservé', sold: 'Vendu' };
   const statusColors = { available: '#22c55e', reserved: '#B8792F', sold: '#C04A3A' };
   const statusLabel = statusLabels[p.status] || 'Disponible';
@@ -6442,7 +6408,10 @@ function renderStockCard(p) {
             <div class="stock-card-name">${displayName || 'Bien'} ${p.lot ? '· ' + p.lot : ''}</div>
             <div class="stock-card-subtitle">${p.project || ''} ${p.building ? '· ' + p.building : ''}</div>
           </div>
-          <span class="stock-status-pill" style="background:${statusColor}18;color:${statusColor}">${statusLabel}</span>
+          <div style="display:flex;gap:.35rem;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end">
+            ${isPreSale ? `<span class="stock-presale-pill">Pré-vente${preSaleDiscountPct ? ` · -${preSaleDiscountPct}%` : ''}</span>` : ''}
+            <span class="stock-status-pill" style="background:${statusColor}18;color:${statusColor}">${statusLabel}</span>
+          </div>
         </div>
         <div class="stock-card-meta">${propertyTypeLabel || ''} · ${p.surface || '?'} m² · ${p.floor ? 'Étage ' + p.floor : ''} ${p.view ? '· ' + p.view : ''}</div>
         <div class="stock-price-stack">
@@ -6451,6 +6420,19 @@ function renderStockCard(p) {
           ${ratioHtml}
           ${deltaHtml}
           ${!pricing.dealPrice && pricing.listPriceXOF ? `<div class="stock-fcfa">${pricing.listPriceXOF.toLocaleString('fr-FR')} FCFA${pricing.listPriceXofM2 ? ` · ${pricing.listPriceXofM2.toLocaleString('fr-FR')} FCFA / m²` : ''}</div>` : ''}
+          ${isPreSale && preSalePrice ? `<div class="stock-presale-price">Pré-vente : ${preSalePrice.toLocaleString('fr-FR')} €${preSaleDiscountPct ? ` · remise ${preSaleDiscountPct}%` : ''}</div>` : ''}
+        </div>
+        <div class="stock-presale-controls" onclick="event.stopPropagation()">
+          <label class="stock-presale-toggle">
+            <input type="checkbox" id="stock-presale-enabled-${p.id}" ${isPreSale ? 'checked' : ''}>
+            <span>Mettre en pré-vente</span>
+          </label>
+          <label class="stock-presale-discount">
+            <span>Remise</span>
+            <input type="number" id="stock-presale-discount-${p.id}" min="0" max="95" value="${preSaleDiscountPct || ''}" placeholder="0">
+            <em>%</em>
+          </label>
+          <button class="btn-sm btn-sm-secondary" onclick="savePropertyPreSale('${p.id}')">OK</button>
         </div>
         <div class="stock-card-actions" onclick="event.stopPropagation()">
           ${(p.status === 'reserved' || p.status === 'sold') ? `<button class="btn-sm btn-sm-secondary" style="color:#d97706" onclick="unreserveAvailProperty('${p.id}')">Remettre en vente</button>` : ''}
@@ -6569,8 +6551,10 @@ window.editAvailProperty = function(id) {
   const form = document.getElementById('avail-prop-form');
   form.dataset.mode = 'edit';
   form.dataset.editId = id;
-  const fields = ['name','lot','propertyType','surface','floor','view','building','project','price','status','floorPlanURL','paymentPlanURL','propertyImage','description'];
+  const fields = ['name','lot','propertyType','surface','floor','view','building','project','price','status','floorPlanURL','paymentPlanURL','propertyImage','description','preSaleDiscountPct'];
   fields.forEach(f => { const el = form.querySelector(`[name="${f}"]`); if (el) el.value = p[f] || ''; });
+  const preSaleEnabled = form.querySelector('[name="preSaleEnabled"]');
+  if (preSaleEnabled) preSaleEnabled.checked = p.preSaleEnabled === true;
 };
 
 window.submitAvailProperty = async function(e) {
@@ -6583,6 +6567,8 @@ window.submitAvailProperty = async function(e) {
   const fields = ['name','lot','propertyType','surface','floor','view','building','project','price','status','floorPlanURL','paymentPlanURL','propertyImage','description'];
   const data = { updatedAt: serverTimestamp() };
   fields.forEach(f => { const el = form.querySelector(`[name="${f}"]`); if (el) data[f] = el.value; });
+  data.preSaleEnabled = form.querySelector('[name="preSaleEnabled"]')?.checked === true;
+  data.preSaleDiscountPct = String(Math.max(0, Math.min(95, parseInt(form.querySelector('[name="preSaleDiscountPct"]')?.value || 0, 10) || 0)));
   const existingProperty = form.dataset.mode === 'edit'
     ? availableProperties.find(x => x.id === form.dataset.editId)
     : null;
@@ -6634,6 +6620,20 @@ window.submitAvailProperty = async function(e) {
   closeAvailPropertyModal();
   await loadAvailableProperties();
   await loadInvestors();
+};
+
+window.savePropertyPreSale = async function(id) {
+  const property = availableProperties.find(x => x.id === id);
+  if (!property) return;
+  const enabled = document.getElementById(`stock-presale-enabled-${id}`)?.checked === true;
+  const discountInput = document.getElementById(`stock-presale-discount-${id}`);
+  const discountPct = Math.max(0, Math.min(95, parseInt(discountInput?.value || 0, 10) || 0));
+  await updateDoc(doc(db, 'available_properties', id), {
+    preSaleEnabled: enabled,
+    preSaleDiscountPct: String(discountPct),
+    updatedAt: serverTimestamp()
+  });
+  await loadAvailableProperties();
 };
 
 window.deleteAvailProperty = async function(id) {
@@ -7647,6 +7647,14 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-weight:
 .stock-list-price{font-size:12px;color:var(--text-tertiary);text-decoration:line-through;margin-top:.35rem}
 .stock-note{font-size:11px;margin-top:.3rem}
 .stock-fcfa{font-size:11px;color:var(--text-secondary);margin-top:.35rem}
+.stock-presale-pill{font-size:10px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(196,165,90,.14);color:var(--accent);white-space:nowrap}
+.stock-presale-price{font-size:12px;font-weight:700;color:var(--accent);margin-top:.45rem}
+.stock-presale-controls{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.45rem;align-items:center;margin-top:.85rem;padding:.75rem;border:1px solid rgba(196,165,90,.18);border-radius:14px;background:rgba(196,165,90,.055)}
+.stock-presale-toggle{display:flex;align-items:center;gap:.45rem;font-size:11px;font-weight:600;color:var(--text-secondary);cursor:pointer}
+.stock-presale-toggle input{width:15px;height:15px;accent-color:var(--accent)}
+.stock-presale-discount{display:flex;align-items:center;gap:.3rem;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-tertiary)}
+.stock-presale-discount input{width:58px;padding:.38rem .45rem;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font-size:12px;font-family:var(--sans)}
+.stock-presale-discount em{font-style:normal;color:var(--accent)}
 .stock-buyer{font-size:11px;color:var(--text-secondary);margin-top:.7rem}
 .stock-card-actions{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.9rem;padding-top:.85rem;border-top:1px solid var(--border)}
 .stock-empty{padding:1rem 1.1rem;border:1px dashed var(--border);border-radius:16px;color:var(--text-tertiary);font-size:12px;background:rgba(0,0,0,.015)}
@@ -9028,17 +9036,17 @@ Connectez-vous dès maintenant pour découvrir les nouveautés.</textarea>
   </div>
 </div>
 
-<!-- MODAL: CONTRACT (DocuSign) -->
+<!-- MODAL: CONTRACT -->
 <div class="modal-overlay" id="modal-contract">
   <div class="modal-box contract-builder-box">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1rem">
       <div>
         <h3 id="contract-modal-title" style="margin-bottom:.35rem">Preparer un contrat de reservation</h3>
-        <div class="contract-helper">Generation du contrat final Atlantis avec apercu puis envoi vers DocuSign.</div>
+        <div class="contract-helper">Generation du contrat final Atlantis avec apercu, impression et archivage PDF.</div>
       </div>
       <button type="button" class="btn-sm btn-sm-secondary" onclick="closeContractModal()" style="padding:.35rem .7rem">&times;</button>
     </div>
-    <form id="contract-builder-form" onsubmit="event.preventDefault(); submitPreparedContract();">
+    <form id="contract-builder-form" onsubmit="event.preventDefault();">
       <div class="contract-section">
         <div class="contract-section-title">Source du dossier</div>
         <div class="contract-source-row">
@@ -9179,16 +9187,12 @@ Connectez-vous dès maintenant pour découvrir les nouveautés.</textarea>
       </div>
 
       <div class="contract-section">
-        <div class="contract-section-title">Gestion locative et signature</div>
+        <div class="contract-section-title">Gestion locative et finalisation</div>
         <div class="contract-grid">
           <div>
             <label>Taux de gestion (%)</label>
             <input type="number" id="contract-management-rate" min="0" max="100" value="30" onchange="updateContractManagementNote()">
             <div class="contract-note" id="contract-management-note"></div>
-          </div>
-          <div>
-            <label>Objet du mail DocuSign</label>
-            <input type="text" id="contract-subject" value="Contrat de reservation — Projet Atlantis">
           </div>
           <div>
             <label>Lieu de signature</label>
@@ -9211,7 +9215,6 @@ Connectez-vous dès maintenant pour découvrir les nouveautés.</textarea>
         <button type="button" class="btn-sm btn-sm-secondary" onclick="previewPreparedContract()">Apercu</button>
         <button type="button" class="btn-sm btn-sm-secondary" onclick="printPreparedContract()">Imprimer / PDF</button>
         <button type="button" class="btn-sm btn-sm-primary" id="contract-sign-archive-btn" onclick="signAndArchiveContract()">Archiver le PDF</button>
-        <button type="submit" class="btn-sm btn-sm-secondary" id="contract-submit-btn">Envoyer vers DocuSign</button>
       </div>
       <div id="contract-status" style="font-size:12px;margin-top:.8rem"></div>
     </form>
@@ -9224,7 +9227,7 @@ Connectez-vous dès maintenant pour découvrir les nouveautés.</textarea>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:.85rem">
       <div>
         <h3 style="margin:0">Apercu du contrat</h3>
-        <div class="contract-helper">Controlez le document final avant l'envoi DocuSign.</div>
+        <div class="contract-helper">Controlez le document final avant impression ou archivage.</div>
       </div>
       <div style="display:flex;gap:.5rem">
         <button type="button" class="btn-sm btn-sm-secondary" onclick="printContractFromPreview()">Imprimer</button>
@@ -9360,6 +9363,12 @@ Connectez-vous dès maintenant pour découvrir les nouveautés.</textarea>
         <option value="reserved">Réservé</option>
         <option value="sold">Vendu</option>
       </select>
+      <label style="display:flex;align-items:center;gap:.5rem;margin-top:.75rem;cursor:pointer">
+        <input type="checkbox" name="preSaleEnabled" style="width:15px;height:15px;accent-color:var(--accent)">
+        <span>Afficher dans l’onglet Pré-Vente</span>
+      </label>
+      <label>Remise pré-vente (%)</label>
+      <input type="number" name="preSaleDiscountPct" placeholder="10" min="0" max="95">
       <div style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:1.2rem 0 .4rem">Liens</div>
       <label>URL photo du bien</label>
       <input type="url" name="propertyImage" placeholder="https://...">
